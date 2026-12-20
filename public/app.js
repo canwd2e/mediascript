@@ -218,7 +218,12 @@ function postHtml(p) {
       ? `<div class="post-media"><video controls preload="metadata" src="${esc(p.file.url)}"></video></div>
          <div class="post-filetitle">🎥 ${esc(p.file.title)}</div>`
       : `<iframe class="game-frame" sandbox="allow-scripts" src="${esc(p.file.url)}" title="${esc(p.file.title)}" loading="lazy"></iframe>
-         <div class="post-filetitle">🎮 ${esc(p.file.title)} — tam ekran oynamak için başlığa tıkla</div>`
+         <div class="post-filetitle game-bar">
+           <span>🎮 ${esc(p.file.title)}</span>
+           <span class="game-actions">
+             <button class="btn small primary" onclick="playGame('${p.file.id}')">⛶ Tam Ekran Oyna</button>
+           </span>
+         </div>`
     : '';
 
   const isOwner = currentUser && p.author.id === currentUser.id;
@@ -331,10 +336,11 @@ async function loadGames() {
     $('gameGrid').innerHTML = data.games.length
       ? data.games
           .map(
-            (g) => `<div class="game-card" onclick="playGame('${g.id}','${esc(g.title)}')">
+            (g) => `<div class="game-card" onclick="playGame('${g.id}')">
               <div class="game-thumb">🎮</div>
               <div class="game-info"><h4>${esc(g.title)}</h4>
-              <div class="tiny muted">@${esc(g.owner)} · ${timeAgo(g.createdAt)}</div></div>
+              <div class="tiny muted">@${esc(g.owner)} · ${timeAgo(g.createdAt)}</div>
+              <div class="tiny" style="color:var(--accent);margin-top:6px">⛶ Tam ekranda oyna</div></div>
             </div>`
           )
           .join('')
@@ -342,13 +348,10 @@ async function loadGames() {
   } catch (err) { toast(err.message, true); }
 }
 
-function playGame(id, title) {
-  const html = `<html><head><meta charset="utf-8"><title>${title}</title>
-    <style>body{margin:0;font-family:sans-serif}</style></head>
-    <body><iframe sandbox="allow-scripts" src="/game/${id}" style="width:100vw;height:100vh;border:0"></iframe></body></html>`;
-  const blob = new Blob([html], { type: 'text/html' });
-  window.open(URL.createObjectURL(blob), '_blank');
+function playGame(id) {
+  window.open('/play/' + id, '_blank', 'noopener');
 }
+window.playGame = playGame;
 
 // ------------------------------------------------------------- WebSocket
 function connectWs() {

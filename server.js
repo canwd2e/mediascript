@@ -215,6 +215,99 @@ function serveGame(req, res) {
 }
 app.get('/game/:id', serveGame);
 
+// Tam ekran oyun sayfası
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+app.get('/play/:id', (req, res) => {
+  const file = db.files.find((f) => f.id === req.params.id && f.kind === 'game');
+  if (!file) return res.status(404).send('Oyun bulunamadı');
+  const title = escapeHtml(file.title);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(`<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>${title} — Mediascript</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: 'Segoe UI', system-ui, sans-serif; }
+  #bar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 14px; background: rgba(13,15,20,.88); backdrop-filter: blur(10px);
+    border-bottom: 1px solid #2a3040; color: #e8ecf4; font-size: 14px;
+    transition: transform .25s, opacity .25s;
+  }
+  #bar.hide { transform: translateY(-110%); opacity: 0; }
+  #bar .title { font-weight: 700; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .btn {
+    background: #1d222d; color: #e8ecf4; border: 1px solid #2a3040;
+    padding: 7px 13px; border-radius: 9px; cursor: pointer; font-size: 13px; font-weight: 600;
+  }
+  .btn:hover { border-color: #6c8cff; }
+  .btn.primary { background: linear-gradient(135deg,#6c8cff,#8b5cf6); border: none; color: #fff; }
+  #frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+  body.playing #bar { transform: translateY(-110%); opacity: 0; }
+  #hint {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    color: #8b93a7; font-size: 12px; background: rgba(13,15,20,.8);
+    padding: 6px 14px; border-radius: 20px; pointer-events: none;
+    transition: opacity .4s;
+  }
+  body.playing #hint { opacity: 0; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span>🎮</span>
+  <span class="title">${title}</span>
+  <button class="btn primary" id="fsBtn">⛶ Tam Ekran</button>
+  <button class="btn" id="hideBtn">👁 Barı Gizle</button>
+  <button class="btn" onclick="history.back()">← Geri</button>
+</div>
+<iframe id="frame" class="game-frame" sandbox="allow-scripts" src="/game/${file.id}"></iframe>
+<div id="hint">İçeriğe tıkla — oyun oynamaya başlamak için fare/klavye gerekir</div>
+<script>
+  var frame = document.getElementById('frame');
+  var bar = document.getElementById('bar');
+
+  function goFullscreen() {
+    var el = document.documentElement;
+    var fn = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+    if (fn) { fn.call(el); }
+    document.body.classList.add('playing');
+    setTimeout(function(){ if (frame.requestFullscreen) frame.requestFullscreen().catch(function(){}); }, 100);
+  }
+  document.getElementById('fsBtn').addEventListener('click', goFullscreen);
+
+  document.getElementById('hideBtn').addEventListener('click', function(){
+    document.body.classList.toggle('playing');
+    this.textContent = document.body.classList.contains('playing') ? '👁 Barı Göster' : '👁 Barı Gizle';
+  });
+
+  // Tam ekran modundan çıkınca barı geri getir
+  document.addEventListener('fullscreenchange', function(){
+    if (!document.fullscreenElement) document.body.classList.remove('playing');
+  });
+
+  // Barı geçici göster (fare üstüne gelince)
+  document.addEventListener('mousemove', function(e){
+    if (e.clientY < 40) { document.body.classList.remove('playing'); }
+  });
+
+  // Klavye kısayolları: F = tam ekran, ESC = çık
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'f' || e.key === 'F') goFullscreen();
+    if (e.key === 'Escape') document.body.classList.remove('playing');
+  });
+</script>
+</body>
+</html>`);
+});
+
 // --------------------------------------------------------------------- Gönderi
 app.post('/api/posts', auth, upload.fields([{ name: 'video', maxCount: 1 }, { name: 'game', maxCount: 1 }]), (req, res) => {
   if (!rateLimit('post:' + req.user.id, 10, 60_000)) {
