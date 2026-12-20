@@ -155,7 +155,7 @@ app.post('/api/login', async (req, res) => {
   res.json({ token: createToken(user.id), user: publicUser(user) });
 });
 
-app.get('/api/me', auth, (req, res) => res.json({ user: publicUser(req.user) }));
+app.get('/api/me', auth, (req, res) => res.json({ user: publicUserFull(req.user) }));
 
 app.post('/api/logout', auth, (req, res) => {
   const header = req.headers.authorization || '';
@@ -653,41 +653,282 @@ app.post('/api/posts/:id/comments', auth, (req, res) => {
   res.json({ comment: { id: comment.id, text: comment.text, createdAt: comment.createdAt, author: publicUser(req.user) } });
 });
 
-// Bildirim (rapor) sistemi: 3 farklı kullanıcı bildirirse içerik gizlenir
+// ---------------------------------------------------------------- Moderasyon
+// Admin kim? ADMIN_USERNAME ortam değişkeni varsa o kullanıcı, yoksa ilk kayıt olan
+function isAdmin(user) {
+  const envName = (process.env.ADMIN_USERNAME || '').trim().toLowerCase();
+  if (envName) return user.username.toLowerCase() === envName;
+  return db.users.length > 0 && db.users[0].id === user.id;
+}
+
+function publicUserFull(u) {
+  return { ...publicUser(u), admin: isAdmin(u), banned: !!u.banned, posts: db.posts.filter((p) => p.userId === u.id).length };
+}
+
+function requireAdmin(req, res, next) {
+  if (!isAdmin(req.user)) return res.status(403).json({ error: 'Bu sayfa yalnızca moderatörlere açık' });
+  next();
+}
+
+// Bulunduğu hedefi (gönderi/yorum/mesaj) döndürür
+function findTarget(targetType, targetId) {
+  if (targetType === 'post') return db.posts.find((p) => p.id === targetId) || null;
+  if (targetType === 'comment') {
+    for (const p of db.posts) {
+      const c = p.comments.find((c) => c.id === targetId);
+      if (c) return c;
+    }
+    return null;
+  }
+  if (targetType === 'message') return db.messages.find((m) => m.id === targetId) || null;
+  return null;
+}
+
+// Aktif moderatörlere anlık bildirim gönder
+function notifyAdmins(payload) {
+  const msg = JSON.stringify(payload);
+  for (const u of db.users) {
+    if (!isAdmin(u)) continue;
+    for (const s of sockets.get(u.id) || []) {
+      if (s.readyState === 1) s.send(msg);
+    }
+  }
+}
+
+// Bildirim (rapor) sistemi: 3 farklı kullanıcı bildirirse içerik otomatik gizlenir + moderatöre düşer
 function handleReport(req, res, targetType) {
   if (!rateLimit('rep:' + req.user.id, 10, 60_000)) {
     return res.status(429).json({ error: 'Çok fazla bildirim gönderdiniz' });
   }
   const { targetId, reason } = req.body || {};
-  const report = { id: uid(), targetType, targetId, reason: String(reason || 'diğer').slice(0, 200), by: req.user.id, createdAt: Date.now() };
+
+  // Aynı kişi aynı içeriği tekrar bildiremez
+  const already = db.reports.find(
+    (r) => r.targetType === targetType && r.targetId === targetId && r.by === req.user.id && !r.resolved
+  );
+  if (already) return res.status(409).json({ error: 'Bu içeriği zaten bildirdin' });
+
+  const report = {
+    id: uid(),
+    targetType,
+    targetId,
+    reason: String(reason || 'diğer').slice(0, 200),
+    by: req.user.id,
+    createdAt: Date.now(),
+    resolved: false,
+  };
   db.reports.push(report);
 
-  let target = null;
-  if (targetType === 'post') target = db.posts.find((p) => p.id === targetId);
-  if (targetType === 'comment') {
-    for (const p of db.posts) {
-      const c = p.comments.find((c) => c.id === targetId);
-      if (c) { target = c; break; }
-    }
-  }
-  if (targetType === 'message') target = db.messages.find((m) => m.id === targetId);
-
+  const target = findTarget(targetType, targetId);
+  let autoHidden = false;
   if (target) {
     target.reports = target.reports || [];
-    target.reports.push(req.user.id);
+    if (!target.reports.includes(req.user.id)) target.reports.push(req.user.id);
     const uniqueReporters = new Set(target.reports);
-    if (uniqueReporters.size >= 3) {
-      if (targetType === 'message') target.hidden = true;
-      else target.hidden = true;
+    if (uniqueReporters.size >= 3 && !target.hidden) {
+      target.hidden = true;
+      target.autoHidden = true;
+      autoHidden = true;
     }
   }
+
   saveDb();
-  res.json({ ok: true });
+
+  // Moderatörlere anlık bildirim
+  notifyAdmins({
+    type: 'admin_report',
+    targetType,
+    targetId,
+    reason: report.reason,
+    reporter: req.user.username,
+    autoHidden,
+  });
+
+  res.json({ ok: true, autoHidden });
 }
 
 app.post('/api/posts/:id/report', auth, (req, res) => handleReport({ ...req, params: { ...req.params, id: req.params.id }, body: { ...req.body, targetId: req.params.id } }, res, 'post'));
 app.post('/api/comments/:id/report', auth, (req, res) => handleReport({ ...req, params: { ...req.params, id: req.params.id }, body: { ...req.body, targetId: req.params.id } }, res, 'comment'));
 app.post('/api/messages/:id/report', auth, (req, res) => handleReport({ ...req, params: { ...req.params, id: req.params.id }, body: { ...req.body, targetId: req.params.id } }, res, 'message'));
+
+// ------------------------------------------------------------ Admin Paneli
+// İstatistikler
+app.get('/api/admin/stats', auth, requireAdmin, (req, res) => {
+  res.json({
+    users: db.users.length,
+    banned: db.users.filter((u) => u.banned).length,
+    posts: db.posts.length,
+    hidden: db.posts.filter((p) => p.hidden).length + db.messages.filter((m) => m.hidden).length,
+    reports: db.reports.length,
+    pending: db.reports.filter((r) => !r.resolved).length,
+    games: db.files.filter((f) => f.kind === 'game').length,
+    videos: db.files.filter((f) => f.kind === 'video').length,
+    messages: db.messages.length,
+  });
+});
+
+// Bekleyen bildirimler (hedef bazında gruplanmış)
+app.get('/api/admin/reports', auth, requireAdmin, (req, res) => {
+  const groups = new Map();
+
+  for (const r of db.reports) {
+    const key = r.targetType + ':' + r.targetId;
+    if (!groups.has(key)) {
+      const target = findTarget(r.targetType, r.targetId);
+      let content = null;
+      let author = null;
+      let parentPostId = null;
+
+      if (r.targetType === 'post' && target) {
+        content = target.text || (target.fileId ? '[dosya içeriği]' : '[boş]');
+        const u = db.users.find((u) => u.id === target.userId);
+        author = u ? u.username : '?';
+      } else if (r.targetType === 'comment' && target) {
+        content = target.text;
+        const u = db.users.find((u) => u.id === target.userId);
+        author = u ? u.username : '?';
+        for (const p of db.posts) if (p.comments.some((c) => c.id === r.targetId)) parentPostId = p.id;
+      } else if (r.targetType === 'message' && target) {
+        content = target.text;
+        const u = db.users.find((u) => u.id === target.from);
+        author = u ? u.username : '?';
+      }
+
+      groups.set(key, {
+        key,
+        targetType: r.targetType,
+        targetId: r.targetId,
+        content: content === null ? '[silinmiş]' : String(content).slice(0, 500),
+        author,
+        parentPostId,
+        exists: !!target,
+        hidden: target ? !!target.hidden : true,
+        autoHidden: target ? !!target.autoHidden : false,
+        resolved: false,
+        resolution: null,
+        reports: [],
+      });
+    }
+
+    const g = groups.get(key);
+    const reporter = db.users.find((u) => u.id === r.by);
+    g.reports.push({
+      id: r.id,
+      reporter: reporter ? reporter.username : '?',
+      reason: r.reason,
+      createdAt: r.createdAt,
+      resolved: !!r.resolved,
+    });
+    if (r.resolved) {
+      g.resolved = true;
+      g.resolution = r.resolution || 'kept';
+    }
+  }
+
+  const list = [...groups.values()].sort((a, b) => {
+    const aTime = Math.max(...a.reports.map((r) => r.createdAt));
+    const bTime = Math.max(...b.reports.map((r) => r.createdAt));
+    return bTime - aTime;
+  });
+
+  res.json({ reports: list });
+});
+
+// Karar: keep = açık kalsın, delete = sil, unhide = geri aç
+app.post('/api/admin/reports/:key/resolve', auth, requireAdmin, (req, res) => {
+  const [targetType, targetId] = String(req.params.key).split(':');
+  const action = req.body?.action;
+
+  if (!['keep', 'delete', 'unhide'].includes(action)) {
+    return res.status(400).json({ error: 'Geçersiz işlem' });
+  }
+
+  const target = findTarget(targetType, targetId);
+
+  if (action === 'delete') {
+    if (targetType === 'post') {
+      const i = db.posts.findIndex((p) => p.id === targetId);
+      if (i !== -1) {
+        const post = db.posts[i];
+        if (post.fileId) {
+          const fIndex = db.files.findIndex((f) => f.id === post.fileId);
+          if (fIndex !== -1) {
+            const file = db.files[fIndex];
+            if (file.mode === 'bundle') fs.rmSync(path.join(GAME_DIR, file.filename), { recursive: true, force: true });
+            else fs.unlinkSync(path.join(file.kind === 'game' ? GAME_DIR : VIDEO_DIR, file.filename));
+            db.files.splice(fIndex, 1);
+          }
+        }
+        db.posts.splice(i, 1);
+      }
+    } else if (targetType === 'comment') {
+      for (const p of db.posts) {
+        const i = p.comments.findIndex((c) => c.id === targetId);
+        if (i !== -1) { p.comments.splice(i, 1); break; }
+      }
+    } else if (targetType === 'message') {
+      const i = db.messages.findIndex((m) => m.id === targetId);
+      if (i !== -1) db.messages.splice(i, 1);
+    }
+  } else if (target) {
+    target.hidden = action === 'unhide' ? false : false; // keep ve unhide = görünür
+    target.autoHidden = false;
+    target.reports = []; // tekrar aynı raporlarla gizlenmesin
+    if (action === 'keep') target.modStatus = 'kept';
+    if (action === 'unhide') target.modStatus = 'restored';
+  }
+
+  // Bu hedefe ait tüm raporları çözüldü işaretle
+  let count = 0;
+  for (const r of db.reports) {
+    if (r.targetType === targetType && r.targetId === targetId && !r.resolved) {
+      r.resolved = true;
+      r.resolution = action;
+      r.resolvedBy = req.user.id;
+      r.resolvedAt = Date.now();
+      count++;
+    }
+  }
+
+  saveDb();
+  res.json({ ok: true, resolved: count, action });
+});
+
+// Kullanıcıları listele
+app.get('/api/admin/users', auth, requireAdmin, (req, res) => {
+  const users = db.users
+    .slice()
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((u) => {
+      const reportsAgainst = db.reports.filter((r) => {
+        const t = findTarget(r.targetType, r.targetId);
+        if (!t) return false;
+        if (r.targetType === 'message') return t.from === u.id;
+        return t.userId === u.id;
+      }).length;
+      return {
+        ...publicUserFull(u),
+        reportsAgainst,
+        lastActive: u.lastActive || null,
+      };
+    });
+  res.json({ users });
+});
+
+// Kullanıcıyı askıya al / geri aç
+app.post('/api/admin/users/:username/ban', auth, requireAdmin, (req, res) => {
+  const user = db.users.find((u) => u.username.toLowerCase() === String(req.params.username).toLowerCase());
+  if (!user) return res.status(404).json({ error: 'Kullanıcı bulunamadı' });
+  if (user.id === req.user.id) return res.status(400).json({ error: 'Kendini askıya alamazsın' });
+
+  const ban = !!req.body?.banned;
+  user.banned = ban;
+  if (ban) user.tokens = []; // tüm oturumları düşür
+  saveDb();
+
+  notifyAdmins({ type: 'admin_action', text: (ban ? '🚫 Askıya alındı: ' : '✅ Geri açıldı: ') + user.username, by: req.user.username });
+  res.json({ ok: true, banned: ban, user: publicUserFull(user) });
+});
 
 // ------------------------------------------------------------------- Oyunlar
 app.get('/api/games', (req, res) => {
@@ -713,6 +954,17 @@ app.get('/api/users/:username', (req, res) => {
 app.get('/api/dm/:username', auth, (req, res) => {
   const other = db.users.find((u) => u.username.toLowerCase() === req.params.username.toLowerCase());
   if (!other) return res.status(404).json({ error: 'Kullanıcı bulunamadı' });
+
+  // Konuşmayı açınca bana gelen mesajları okundu işaretle
+  let changed = false;
+  for (const m of db.messages) {
+    if (m.to === req.user.id && m.from === other.id && !m.read) {
+      m.read = true;
+      changed = true;
+    }
+  }
+  if (changed) saveDb();
+
   const msgs = db.messages
     .filter(
       (m) =>
@@ -724,6 +976,42 @@ app.get('/api/dm/:username', auth, (req, res) => {
   res.json({ user: publicUser(other), messages: msgs });
 });
 
+// WhatsApp tarzı konuşma listesi: son mesaj + okunmamış sayısı
+app.get('/api/dms', auth, (req, res) => {
+  const convs = new Map();
+
+  for (const m of db.messages) {
+    if (!m.to || m.hidden) continue;
+    if (m.from !== req.user.id && m.to !== req.user.id) continue;
+
+    const otherId = m.from === req.user.id ? m.to : m.from;
+    let c = convs.get(otherId);
+    if (!c) {
+      c = { userId: otherId, last: null, count: 0, unread: 0 };
+      convs.set(otherId, c);
+    }
+    c.count++;
+    if (!c.last || m.createdAt > c.last.createdAt) c.last = m;
+    if (m.to === req.user.id && !m.read) c.unread++;
+  }
+
+  const list = [...convs.values()]
+    .map((c) => {
+      const u = db.users.find((x) => x.id === c.userId);
+      return {
+        username: u ? u.username : '?',
+        banned: u ? !!u.banned : false,
+        last: c.last ? shapeMessage(c.last) : null,
+        count: c.count,
+        unread: c.unread,
+        isMine: c.last ? c.last.from === req.user.id : false,
+      };
+    })
+    .sort((a, b) => (b.last ? b.last.createdAt : 0) - (a.last ? a.last.createdAt : 0));
+
+  res.json({ conversations: list });
+});
+
 function shapeMessage(m) {
   const from = db.users.find((u) => u.id === m.from);
   return {
@@ -732,6 +1020,7 @@ function shapeMessage(m) {
     to: m.to ? (db.users.find((u) => u.id === m.to) || {}).username : null,
     text: m.text,
     createdAt: m.createdAt,
+    read: m.read !== false,
   };
 }
 
@@ -797,7 +1086,7 @@ wss.on('connection', (ws, req) => {
       const check = moderateText(data.text || '');
       if (!check.ok) return ws.send(JSON.stringify({ type: 'error', error: check.reason }));
 
-      const msg = { id: uid(), from: user.id, to: to.id, text: check.text, createdAt: Date.now(), reports: [], hidden: false };
+      const msg = { id: uid(), from: user.id, to: to.id, text: check.text, createdAt: Date.now(), reports: [], hidden: false, read: false };
       db.messages.push(msg);
       saveDb();
 

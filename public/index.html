@@ -46,8 +46,9 @@
   <nav class="nav">
     <button class="navbtn active" data-view="feed">📱 Akış</button>
     <button class="navbtn" data-view="games">🎮 Oyunlar</button>
-    <button class="navbtn" data-view="chat">💬 Sohbet <span id="chatBadge" class="badge hidden">0</span></button>
+    <button class="navbtn" data-view="chat">💬 Mesajlar <span id="chatBadge" class="badge hidden">0</span></button>
     <button class="navbtn" data-view="profile">👤 Profil</button>
+    <button class="navbtn hidden" data-view="admin" id="adminNav">🛡 Moderasyon <span id="adminBadge" class="badge hidden">0</span></button>
   </nav>
   <div class="top-right">
     <span id="onlineDot" class="online">● bağlantısız</span>
@@ -101,13 +102,12 @@
   <section id="view-chat" class="view hidden">
     <div class="chat-layout">
       <aside class="card chat-sidebar">
-        <h3>🌍 Genel Sohbet</h3>
-        <div id="dmList" class="dm-list"></div>
-        <h3>👤 Özel Mesaj</h3>
         <div class="dm-start">
-          <input type="text" id="dmTarget" placeholder="Kullanıcı adı">
-          <button class="btn small" id="dmStartBtn">Sohbet</button>
+          <input type="text" id="dmTarget" placeholder="🔍 Kullanıcı ara, sohbet başlat" list="userList">
+          <datalist id="userList"></datalist>
+          <button class="btn small" id="dmStartBtn" title="Yeni sohbet">＋</button>
         </div>
+        <div id="dmList" class="dm-list"></div>
       </aside>
 
       <div class="card chat-main">
@@ -135,9 +135,35 @@
         </div>
       </div>
       <textarea id="profileBio" maxlength="300" placeholder="Hakkında yaz..."></textarea>
-      <button class="btn primary small" id="saveBioBtn">Kaydet</button>
+      <div class="profile-actions">
+        <button class="btn primary small" id="saveBioBtn">Kaydet</button>
+        <button class="btn small" id="msgBtn" onclick="messageCurrentProfile()">💬 Mesaj Gönder</button>
+      </div>
     </div>
     <div id="profilePosts" class="feed"></div>
+  </section>
+
+  <!-- ------------------------- MODERASYON ------------------------- -->
+  <section id="view-admin" class="view hidden">
+    <h2>🛡 Moderasyon Paneli</h2>
+    <p class="muted">Gelen bildirimleri incele, içeriği onayla veya kaldır, kullanıcıları yönet.</p>
+
+    <div id="adminStats" class="stats-grid"></div>
+
+    <div class="card admin-card">
+      <div class="admin-head">
+        <h3>🚩 Bildirimler</h3>
+        <button class="btn small" onclick="loadAdmin()">↻ Yenile</button>
+      </div>
+      <div id="reportList" class="report-list"></div>
+    </div>
+
+    <div class="card admin-card">
+      <div class="admin-head">
+        <h3>👥 Kullanıcılar</h3>
+      </div>
+      <div id="userList" class="user-list"></div>
+    </div>
   </section>
 
 </main>

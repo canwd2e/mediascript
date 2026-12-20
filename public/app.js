@@ -168,9 +168,14 @@ function enterApp() {
   $('profileName').textContent = currentUser.username;
   $('profileBio').value = currentUser.bio || '';
   $('profileMeta').textContent = '@' + currentUser.username + ' • Üye: ' + new Date(currentUser.createdAt).toLocaleDateString('tr-TR');
+
+  // Moderatör ise panel sekmesini göster
+  if (currentUser.admin) $('adminNav').classList.remove('hidden');
+  else $('adminNav').classList.add('hidden');
   loadFeed();
   loadGames();
   connectWs();
+  loadDmList();
   updateNotifBtn();
   if ('Notification' in window && Notification.permission === 'default') {
     setTimeout(() => toast('🔔 Mesaj bildirimi için üstteki "Bildirim" butonuna tıkla'), 1200);
@@ -227,7 +232,8 @@ function navigate(view) {
   $('view-' + view).classList.remove('hidden');
   document.querySelectorAll('.navbtn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   if (view === 'games') loadGames();
-  if (view === 'chat') { unread = 0; updateBadge(); scrollChat(); }
+  if (view === 'chat') { loadDmList(); scrollChat(); }
+  if (view === 'admin') loadAdmin();
 }
 document.querySelectorAll('.navbtn').forEach((b) =>
   b.addEventListener('click', () => {
@@ -236,10 +242,16 @@ document.querySelectorAll('.navbtn').forEach((b) =>
   })
 );
 
+function totalUnread() {
+  return unread + Object.values(dmUnread).reduce((a, b) => a + b, 0);
+}
+
 function updateBadge() {
   const badge = $('chatBadge');
-  badge.textContent = unread;
-  badge.classList.toggle('hidden', unread === 0 || currentChat.type !== 'global' && document.querySelector('#view-chat').classList.contains('hidden'));
+  if (!badge) return;
+  const total = totalUnread();
+  badge.textContent = total > 99 ? '99+' : total;
+  badge.classList.toggle('hidden', total === 0);
 }
 
 // ------------------------------------------------------------- Dosya Seçimi
@@ -352,6 +364,7 @@ function postHtml(p) {
         <div class="post-author" onclick="openProfile('${esc(p.author.username)}')">${esc(p.author.username)}</div>
         <div class="post-time">${timeAgo(p.createdAt)}</div>
       </div>
+      ${!isOwner ? `<button class="btn small ghost post-msg" title="Mesaj gönder" onclick="messageUser('${esc(p.author.username)}')">💬</button>` : ''}
     </div>
     ${p.text ? `<div class="post-text">${esc(p.text)}</div>` : ''}
     ${file}
@@ -429,12 +442,143 @@ async function addComment(e, id) {
 }
 
 async function report(type, id) {
-  if (!confirm('Bu içeriği topluluk moderasyonuna bildirmek istiyor musunuz?')) return;
+  if (!confirm('Bu içeriği bildirmek istiyor musun?\n\n• 3 farklı kullanıcı bildirirse içerik otomatik gizlenir\n• Moderatör inceler ve karar verir')) return;
   try {
-    await api(`/api/${type}s/${id}/report`, { method: 'POST', json: { reason: 'kullanıcı bildirimi' } });
-    toast('Bildirimin alındı, 24 saat içinde incelenecek.');
+    const d = await api(`/api/${type}s/${id}/report`, { method: 'POST', json: { reason: 'kullanıcı bildirimi' } });
+    toast(d.autoHidden
+      ? 'İçerik 3 bildirim aldığı için otomatik gizlendi 🚫'
+      : 'Bildirimin alındı. Moderatör inceleyecek.');
   } catch (err) { toast(err.message, true); }
 }
+
+// ------------------------------------------------------------- Moderasyon
+let adminPending = 0;
+
+function updateAdminBadge(n) {
+  adminPending = n;
+  const badge = $('adminBadge');
+  badge.textContent = n;
+  badge.classList.toggle('hidden', n === 0);
+}
+
+async function loadAdmin() {
+  if (!currentUser || !currentUser.admin) return;
+  try {
+    const [stats, reports, users] = await Promise.all([
+      api('/api/admin/stats'),
+      api('/api/admin/reports'),
+      api('/api/admin/users'),
+    ]);
+    renderAdminStats(stats);
+    renderReports(reports.reports);
+    renderUsers(users.users);
+    updateAdminBadge(reports.reports.filter((r) => !r.resolved).length);
+  } catch (err) { toast(err.message, true); }
+}
+window.loadAdmin = loadAdmin;
+
+function renderAdminStats(s) {
+  const cards = [
+    { n: s.pending, l: 'Bekleyen bildirim', warn: s.pending > 0 },
+    { n: s.users, l: 'Kullanıcı' },
+    { n: s.banned, l: 'Askıya alınan', warn: s.banned > 0 },
+    { n: s.posts, l: 'Gönderi' },
+    { n: s.hidden, l: 'Gizli içerik', warn: s.hidden > 0 },
+    { n: s.videos, l: 'Video' },
+    { n: s.games, l: 'Oyun' },
+    { n: s.messages, l: 'Mesaj' },
+  ];
+  $('adminStats').innerHTML = cards
+    .map((c) => `<div class="stat ${c.warn ? 'warn' : ''}"><span class="num">${c.n}</span><span class="lbl">${c.l}</span></div>`)
+    .join('');
+}
+
+const TYPE_LABEL = { post: '📤 Gönderi', comment: '💬 Yorum', message: '📩 Mesaj' };
+const RES_LABEL = { keep: 'Onaylandı', delete: 'Silindi', unhide: 'Geri açıldı' };
+
+function renderReports(list) {
+  const box = $('reportList');
+  if (!list.length) {
+    box.innerHTML = `<div class="empty">✅ Bekleyen bildirim yok</div>`;
+    return;
+  }
+  box.innerHTML = list
+    .map((r) => {
+      const latest = Math.max(...r.reports.map((x) => x.createdAt));
+      const reporters = [...new Set(r.reports.map((x) => x.reporter))].join(', ');
+      return `
+      <div class="report-item ${r.resolved ? 'resolved' : ''}">
+        <div class="report-meta">
+          <span class="report-tag">${TYPE_LABEL[r.targetType] || r.targetType}</span>
+          <span>✍️ ${esc(r.author || '?')}</span>
+          <span>🚩 ${r.reports.length} bildirim (${esc(reporters)})</span>
+          <span>${timeAgo(latest)}</span>
+          ${r.autoHidden && !r.resolved ? '<span class="report-tag auto">otomatik gizlendi</span>' : ''}
+          ${r.resolved ? `<span class="report-tag">✔ ${RES_LABEL[r.resolution] || 'çözüldü'}</span>` : ''}
+          ${!r.exists ? '<span class="report-tag auto">içerik yok</span>' : ''}
+        </div>
+        <div class="report-content">${esc(r.content)}</div>
+        <div class="report-actions">
+          ${!r.resolved && r.exists ? `
+            <button class="btn small ok" onclick="modAction('${r.key}','keep')">✅ Onayla</button>
+            <button class="btn small danger" onclick="modAction('${r.key}','delete')">🗑 Sil</button>
+          ` : ''}
+          ${r.resolved && r.hidden && r.exists ? `
+            <button class="btn small" onclick="modAction('${r.key}','unhide')">↩ Geri aç</button>
+          ` : ''}
+          ${!r.exists ? '<span class="tiny muted">İçerik zaten kaldırılmış</span>' : ''}
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+function renderUsers(users) {
+  $('userList').innerHTML = users
+    .map((u) => {
+      const isMe = currentUser && u.username === currentUser.username;
+      return `
+      <div class="user-row">
+        <span class="avatar">${esc(u.username[0].toUpperCase())}</span>
+        <div class="info">
+          <div class="name">${esc(u.username)}
+            ${u.admin ? '<span class="pill admin">moderatör</span>' : ''}
+            ${u.banned ? '<span class="pill banned">askıda</span>' : ''}
+          </div>
+          <div class="sub">${u.posts} gönderi · ${u.reportsAgainst} bildirim · ${new Date(u.createdAt).toLocaleDateString('tr-TR')} tarihinde katıldı</div>
+        </div>
+        ${!isMe ? `
+          <button class="btn small ${u.banned ? 'ok' : 'danger'}" onclick="toggleBan('${esc(u.username)}', ${!u.banned})">
+            ${u.banned ? '✅ Geri aç' : '🚫 Askıya al'}
+          </button>` : '<span class="tiny muted">sen</span>'}
+      </div>`;
+    })
+    .join('');
+}
+
+async function modAction(key, action) {
+  const labels = { keep: 'içerik AÇIK kalacak', delete: 'içerik KALICI olarak SİLİNECEK', unhide: 'içerik yeniden GÖRÜNÜR olacak' };
+  if (!confirm('Emin misin? ' + labels[action])) return;
+  try {
+    await api('/api/admin/reports/' + encodeURIComponent(key) + '/resolve', { method: 'POST', json: { action } });
+    toast(action === 'delete' ? 'İçerik silindi 🗑' : 'İşlem tamamlandı ✅');
+    loadAdmin();
+  } catch (err) { toast(err.message, true); }
+}
+window.modAction = modAction;
+
+async function toggleBan(username, banned) {
+  const msg = banned
+    ? username + ' kullanıcısını askıya almak istediğine emin misin? Hesabı devre dışı kalır.'
+    : username + ' kullanıcısının askısını kaldırmak istiyor musun?';
+  if (!confirm(msg)) return;
+  try {
+    await api('/api/admin/users/' + encodeURIComponent(username) + '/ban', { method: 'POST', json: { banned } });
+    toast(banned ? '🚫 ' + username + ' askıya alındı' : '✅ ' + username + ' geri açıldı');
+    loadAdmin();
+  } catch (err) { toast(err.message, true); }
+}
+window.toggleBan = toggleBan;
 
 // ------------------------------------------------------------- Oyunlar
 async function loadGames() {
@@ -498,6 +642,7 @@ function connectWs() {
           });
         }
       }
+      renderDmList();
     }
 
     if (data.type === 'dm') {
@@ -511,12 +656,14 @@ function connectWs() {
       if (viewingThisDm && !document.hidden) {
         appendMsg(m);
       } else if (m.from !== currentUser.username) {
-        unread++;
+        dmUnread[m.from] = (dmUnread[m.from] || 0) + 1;
+        renderDmList();
         updateBadge();
         notifyIncoming('💬 ' + m.from, m.text, {
           toastMsg: '📩 Yeni mesaj — ' + m.from + ': ' + m.text.slice(0, 40),
         });
       }
+      loadDmList(); // son mesajı listede tazele
     }
 
     if (data.type === 'presence') {
@@ -555,17 +702,106 @@ function renderChat() {
   scrollChat();
 }
 
+// WhatsApp tarzı konuşma listesi
+let dmConvs = [];
+let dmUnread = {}; // kullanıcı adı -> okunmamış sayı
+
+async function loadDmList() {
+  if (!currentUser) return;
+  try {
+    const d = await api('/api/dms');
+    dmConvs = d.conversations || [];
+  } catch (e) { /* sessizce geç */ }
+
+  // Sunucudaki sayı ile yerel sayıyı birleştir (yerel olan büyükse onu kullan)
+  for (const c of dmConvs) {
+    if (dmUnread[c.username]) c.unread = Math.max(c.unread || 0, dmUnread[c.username]);
+  }
+  // Henüz mesajlaşmamış ama yerelde açılmış konuşmaları da ekle
+  for (const name of Object.keys(dmUnread)) {
+    if (!dmConvs.some((c) => c.username === name)) {
+      dmConvs.unshift({ username: name, last: null, count: 0, unread: dmUnread[name] });
+    }
+  }
+
+  renderDmList();
+  updateBadge();
+  fillUserDatalist();
+}
+window.loadDmList = loadDmList;
+
+function fillUserDatalist() {
+  const dl = $('userList');
+  if (!dl) return;
+  dl.innerHTML = dmConvs.map((c) => `<option value="${esc(c.username)}">`).join('');
+}
+
+function renderDmList() {
+  const box = $('dmList');
+  if (!box || !currentUser) return;
+
+  const lastGlobal = chatCache.global.length ? chatCache.global[chatCache.global.length - 1] : null;
+  const items = [];
+
+  // 🌍 Genel sohbet her zaman ilk sırada
+  items.push(`
+    <div class="dm-item ${currentChat.type === 'global' ? 'active' : ''}" onclick="openChat('global')">
+      <div class="dm-row">
+        <span class="dm-avatar">🌍</span>
+        <div class="dm-main">
+          <div class="dm-top">
+            <span class="dm-name">Genel Sohbet</span>
+            <span class="dm-time">${lastGlobal ? timeAgo(lastGlobal.createdAt) : ''}</span>
+          </div>
+          <div class="dm-last">${lastGlobal ? esc(lastGlobal.from + ': ' + lastGlobal.text) : 'Herkesin katıldığı açık alan'}</div>
+        </div>
+        ${unread > 0 ? `<span class="dm-count">${unread}</span>` : ''}
+      </div>
+    </div>`);
+
+  for (const c of dmConvs) {
+    const un = dmUnread[c.username] || c.unread || 0;
+    const last = c.last;
+    const preview = !last
+      ? 'Sohbeti başlat →'
+      : (last.from === currentUser.username ? 'Sen: ' : '') + last.text;
+    const active = currentChat.type === 'dm' && currentChat.name === c.username;
+
+    items.push(`
+      <div class="dm-item ${active ? 'active' : ''}" onclick="openChat('dm','${esc(c.username)}')">
+        <div class="dm-row">
+          <span class="dm-avatar">${esc(c.username[0].toUpperCase())}</span>
+          <div class="dm-main">
+            <div class="dm-top">
+              <span class="dm-name">${esc(c.username)}</span>
+              <span class="dm-time">${last ? timeAgo(last.createdAt) : ''}</span>
+            </div>
+            <div class="dm-last">${esc(preview)}</div>
+          </div>
+          ${un > 0 ? `<span class="dm-count">${un}</span>` : ''}
+        </div>
+      </div>`);
+  }
+
+  box.innerHTML = items.join('');
+}
+window.renderDmList = renderDmList;
+
 async function openChat(type, name) {
   currentChat = { type, name };
   $('chatTitle').textContent = type === 'global' ? '🌍 Genel Sohbet' : '💬 ' + name;
-  document.querySelectorAll('.dm-item').forEach((el) => el.classList.toggle('active', el.dataset.name === name));
 
   if (type === 'dm') {
+    delete dmUnread[name]; // okundu
     try {
       const data = await api('/api/dm/' + encodeURIComponent(name));
       chatCache.dm[name] = data.messages;
     } catch (err) { toast(err.message, true); }
+  } else {
+    unread = 0; // genel sohbeti açınca okundu say
   }
+  renderDmList();
+  updateBadge();
   renderChat();
   $('chatText').focus();
 }
@@ -574,19 +810,33 @@ window.openChat = openChat;
 $('dmStartBtn').addEventListener('click', () => {
   const name = $('dmTarget').value.trim();
   if (!name) return;
-  addDmToList(name);
-  openChat('dm', name);
+  messageUser(name);
+  $('dmTarget').value = '';
 });
 
-function addDmToList(name) {
-  if (document.querySelector(`.dm-item[data-name="${name}"]`)) return;
-  const div = document.createElement('div');
-  div.className = 'dm-item';
-  div.dataset.name = name;
-  div.textContent = '@' + name;
-  div.onclick = () => openChat('dm', name);
-  $('dmList').appendChild(div);
+$('dmTarget').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    $('dmStartBtn').click();
+  }
+});
+
+/** Tek tıkla özel mesaja git (WhatsApp gibi) */
+async function messageUser(username) {
+  if (!currentUser) return;
+  if (username === currentUser.username) {
+    toast('Kendine mesaj yazamazsın 😄', true);
+    return;
+  }
+  navigate('chat');
+  await openChat('dm', username);
 }
+window.messageUser = messageUser;
+
+function messageCurrentProfile() {
+  if (currentProfileUser) messageUser(currentProfileUser);
+}
+window.messageCurrentProfile = messageCurrentProfile;
 
 $('chatForm').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -619,8 +869,10 @@ function openProfile(username) {
       $('profileName').textContent = data.user.username;
       $('profileMeta').textContent = '@' + data.user.username + ' • Üye: ' + new Date(data.user.createdAt).toLocaleDateString('tr-TR');
       $('profileBio').value = data.user.bio || '';
-      $('profileBio').disabled = data.user.username !== currentUser.username;
-      $('saveBioBtn').style.display = data.user.username === currentUser.username ? '' : 'none';
+      const isOwn = data.user.username === currentUser.username;
+      $('profileBio').disabled = !isOwn;
+      $('saveBioBtn').style.display = isOwn ? '' : 'none';
+      $('msgBtn').style.display = isOwn ? 'none' : '';
       $('profilePosts').innerHTML = data.posts.length
         ? data.posts.map(postHtml).join('')
         : `<div class="card muted">Bu kullanıcının gönderisi yok.</div>`;
