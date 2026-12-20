@@ -1,0 +1,16 @@
+{
+  "name": "mediascript",
+  "version": "1.0.0",
+  "description": "Mediascript - Video, oyun paylaşımı ve gerçek zamanlı sohbet platformu",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "express": "^5.2.1",
+    "multer": "^2.0.2",
+    "ws": "^8.19.0"
+  }
+}

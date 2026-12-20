@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mediascript — Video & Oyun Paylaşım Platformu</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ======================= KİMLİK DOĞRULAMA ======================= -->
+<div id="authModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="brand brand-lg">🎬 Mediascript</div>
+    <p class="muted">Video paylaş, oyun yayınla, arkadaşlarınla sohbet et.</p>
+
+    <div class="tabs">
+      <button class="tab active" data-auth="login">Giriş Yap</button>
+      <button class="tab" data-auth="register">Kayıt Ol</button>
+    </div>
+
+    <form id="authForm">
+      <input type="text" id="authUser" placeholder="Kullanıcı adı" required autocomplete="username">
+      <input type="password" id="authPass" placeholder="Şifre (en az 6 karakter)" required autocomplete="current-password">
+      <div id="authError" class="error hidden"></div>
+      <button type="submit" class="btn primary wide" id="authSubmit">Giriş Yap</button>
+    </form>
+
+    <p class="tiny muted">Kayıt olarak <button class="linkbtn" onclick="showRules()">Topluluk Kuralları</button>'nı kabul etmiş olursunuz.</p>
+  </div>
+</div>
+
+<!-- ======================= KURALLAR ======================= -->
+<div id="rulesModal" class="modal hidden">
+  <div class="modal-card">
+    <h2>📜 Topluluk Kuralları & Yasal Bildirim</h2>
+    <ol id="rulesList" class="rules"></ol>
+    <p class="tiny muted">Mediascript, yürürlükteki mevzuata (KVKK, T.C. internet suçları mevzuatı, telif hakkı kanunları) uygun çalışır. İçerik bildirimleri 24 saat içinde incelenir.</p>
+    <button class="btn wide" onclick="closeModal('rulesModal')">Kapat</button>
+  </div>
+</div>
+
+<!-- ======================= UYGULAMA ======================= -->
+<header class="topbar hidden" id="topbar">
+  <div class="brand" onclick="navigate('feed')">🎬 Mediascript</div>
+  <nav class="nav">
+    <button class="navbtn active" data-view="feed">📱 Akış</button>
+    <button class="navbtn" data-view="games">🎮 Oyunlar</button>
+    <button class="navbtn" data-view="chat">💬 Sohbet <span id="chatBadge" class="badge hidden">0</span></button>
+    <button class="navbtn" data-view="profile">👤 Profil</button>
+  </nav>
+  <div class="top-right">
+    <span id="onlineDot" class="online">● bağlantısız</span>
+    <button class="btn ghost" id="logoutBtn">Çıkış</button>
+  </div>
+</header>
+
+<main id="app" class="hidden">
+
+  <!-- ------------------------- AKIŞ ------------------------- -->
+  <section id="view-feed" class="view">
+    <div class="composer card">
+      <div class="composer-head">
+        <span id="composerAvatar" class="avatar">?</span>
+        <textarea id="postText" placeholder="Ne paylaşmak istersin? (metin, video veya oyun)" maxlength="5000"></textarea>
+      </div>
+
+      <div id="filePreview" class="file-preview hidden">
+        <span id="filePreviewName"></span>
+        <button class="linkbtn" onclick="clearFile()">Kaldır</button>
+      </div>
+
+      <div class="composer-actions">
+        <label class="btn ghost">
+          🎥 Video yükle
+          <input type="file" id="videoInput" accept="video/mp4,video/webm,video/ogg" hidden>
+        </label>
+        <label class="btn ghost">
+          🎮 Oyun yükle (.html)
+          <input type="file" id="gameInput" accept=".html,text/html" hidden>
+        </label>
+        <input type="text" id="fileTitle" class="inline-input hidden" placeholder="İçerik başlığı">
+        <button class="btn primary" id="postBtn">Paylaş</button>
+      </div>
+      <div class="progress hidden" id="uploadProgress"><div class="progress-bar" id="progressBar"></div></div>
+      <div id="postError" class="error hidden"></div>
+    </div>
+
+    <div id="feed" class="feed"></div>
+  </section>
+
+  <!-- ------------------------- OYUNLAR ------------------------- -->
+  <section id="view-games" class="view hidden">
+    <h2>🎮 Paylaşılan Oyunlar</h2>
+    <p class="muted">Kendi HTML5 oyununu yukarıdaki akıştan yükleyebilir, burada oynayabilirsin.</p>
+    <div id="gameGrid" class="game-grid"></div>
+  </section>
+
+  <!-- ------------------------- SOHBET ------------------------- -->
+  <section id="view-chat" class="view hidden">
+    <div class="chat-layout">
+      <aside class="card chat-sidebar">
+        <h3>🌍 Genel Sohbet</h3>
+        <div id="dmList" class="dm-list"></div>
+        <h3>👤 Özel Mesaj</h3>
+        <div class="dm-start">
+          <input type="text" id="dmTarget" placeholder="Kullanıcı adı">
+          <button class="btn small" id="dmStartBtn">Sohbet</button>
+        </div>
+      </aside>
+
+      <div class="card chat-main">
+        <div class="chat-header">
+          <span id="chatTitle">🌍 Genel Sohbet</span>
+          <span id="chatOnline" class="muted tiny"></span>
+        </div>
+        <div id="chatMessages" class="chat-messages"></div>
+        <form id="chatForm" class="chat-input">
+          <input type="text" id="chatText" placeholder="Mesaj yaz..." maxlength="500" autocomplete="off">
+          <button type="submit" class="btn primary">Gönder</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ------------------------- PROFİL ------------------------- -->
+  <section id="view-profile" class="view hidden">
+    <div class="card profile-card">
+      <div class="profile-head">
+        <span id="profileAvatar" class="avatar avatar-xl">?</span>
+        <div>
+          <h2 id="profileName">—</h2>
+          <p class="muted" id="profileMeta"></p>
+        </div>
+      </div>
+      <textarea id="profileBio" maxlength="300" placeholder="Hakkında yaz..."></textarea>
+      <button class="btn primary small" id="saveBioBtn">Kaydet</button>
+    </div>
+    <div id="profilePosts" class="feed"></div>
+  </section>
+
+</main>
+
+<footer class="footer hidden" id="footer">
+  <button class="linkbtn" onclick="showRules()">Topluluk Kuralları</button>
+  <span class="tiny muted">© 2026 Mediascript — Yasal içerik paylaşım platformu</span>
+</footer>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

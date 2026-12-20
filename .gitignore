@@ -1,0 +1,8 @@
+node_modules/
+data/db.json
+uploads/videos/*
+uploads/games/*
+!uploads/videos/.gitkeep
+!uploads/games/.gitkeep
+*.log
+.DS_Store
