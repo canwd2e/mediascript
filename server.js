@@ -658,10 +658,14 @@ app.post('/api/posts/:id/comments', auth, (req, res) => {
 });
 
 // ---------------------------------------------------------------- Moderasyon
-// Admin kim? ADMIN_USERNAME ortam değişkeni varsa o kullanıcı, yoksa ilk kayıt olan
+// Admin kim? ADMIN_USERNAME ortam değişkeni (virgülle liste) varsa o kullanıcılar,
+// yoksa ilk kayıt olan
 function isAdmin(user) {
-  const envName = (process.env.ADMIN_USERNAME || '').trim().toLowerCase();
-  if (envName) return user.username.toLowerCase() === envName;
+  const list = (process.env.ADMIN_USERNAME || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (list.length) return list.includes(user.username.toLowerCase());
   return db.users.length > 0 && db.users[0].id === user.id;
 }
 

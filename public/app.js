@@ -690,7 +690,7 @@ function appendMsg(m, mine) {
   const box = $('chatMessages');
   const isMine = m.from === currentUser.username;
   const div = document.createElement('div');
-  div.className = 'msg' + (isMine ? 'mine' : '');
+  div.className = 'msg' + (isMine ? ' mine' : '');
   div.dataset.id = m.id;
   div.innerHTML = `<div class="bubble">${esc(m.text)}</div>
     <div class="msg-meta"><span>${esc(m.from)}</span><span>${timeAgo(m.createdAt)}</span>
