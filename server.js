@@ -16,8 +16,9 @@ const bcrypt = require('bcryptjs');
 const multer = require('multer');
 
 const PORT = process.env.PORT || 3000;
-const DATA_DIR = path.join(__dirname, 'data');
-const UPLOAD_DIR = path.join(__dirname, 'uploads');
+// Bulut ortamında (Railway vb.) kalıcı disk /data'ya mount edilir
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, 'uploads');
 const VIDEO_DIR = path.join(UPLOAD_DIR, 'videos');
 const GAME_DIR = path.join(UPLOAD_DIR, 'games');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
