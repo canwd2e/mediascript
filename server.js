@@ -14,6 +14,7 @@ const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const bcrypt = require('bcryptjs');
 const multer = require('multer');
+const AdmZip = require('adm-zip');
 
 const PORT = process.env.PORT || 3000;
 // Bulut ortamında (Railway vb.) kalıcı disk /data'ya mount edilir
@@ -173,7 +174,16 @@ app.put('/api/me', auth, (req, res) => {
 
 // --------------------------------------------------------------------- Dosya
 const ALLOWED_VIDEO = ['video/mp4', 'video/webm', 'video/ogg'];
-const ALLOWED_GAME = ['text/html', 'application/octet-stream'];
+const ALLOWED_GAME = ['text/html', 'application/octet-stream', 'application/zip', 'application/x-zip-compressed'];
+
+// Oyun paketinde (zip) bulunmasına izin verilmeyen dosya türleri (güvenlik)
+const DANGEROUS_EXT = new Set([
+  '.exe', '.bat', '.cmd', '.com', '.scr', '.msi', '.dll', '.cpl', '.jar',
+  '.vbs', '.vbe', '.js?', '.ps1', '.psm1', '.hta', '.lnk', '.reg', '.sys',
+  '.apk', '.app', '.deb', '.rpm', '.sh', '.bin', '.run',
+]);
+const MAX_ZIP_FILES = 3000;      // paketteki maks. dosya sayısı
+const MAX_ZIP_SIZE = 100 * 1024 * 1024; // paket boyutu (100MB)
 
 const storage = multer.diskStorage({
   destination(req, file, cb) {
@@ -191,8 +201,14 @@ const upload = multer({
   fileFilter(req, file, cb) {
     if (file.fieldname === 'game') {
       const ext = path.extname(file.originalname).toLowerCase();
+      if (ext === '.zip') {
+        if (!ALLOWED_GAME.includes(file.mimetype)) {
+          return cb(new Error('Geçersiz zip dosyası'));
+        }
+        return cb(null, true);
+      }
       if (ext !== '.html' || !ALLOWED_GAME.includes(file.mimetype)) {
-        return cb(new Error('Oyunlar yalnızca .html dosyası olarak yüklenebilir'));
+        return cb(new Error('Oyunlar .html veya .zip (tüm dosyalar) olarak yüklenebilir'));
       }
       return cb(null, true);
     }
@@ -203,17 +219,145 @@ const upload = multer({
   },
 });
 
+/**
+ * Zip oyun paketini güvenli şekilde açar.
+ * - Dizin dışına çıkış (zip-slip) engellenir
+ * - Tehlikeli dosya türleri (exe, bat vb.) reddedilir
+ * - Dosya sayısı ve boyut sınırı uygulanır
+ * Returns: { ok, error, entry }
+ */
+function extractGameZip(zipPath, destDir) {
+  let zip;
+  try {
+    zip = new AdmZip(zipPath);
+  } catch (e) {
+    return { ok: false, error: 'Zip dosyası okunamadı: ' + e.message };
+  }
+
+  const entries = zip.getEntries().filter((e) => !e.isDirectory);
+  if (entries.length === 0) return { ok: false, error: 'Zip boş görünüyor' };
+  if (entries.length > MAX_ZIP_FILES) return { ok: false, error: 'Paket çok fazla dosya içeriyor (maks. ' + MAX_ZIP_FILES + ')' };
+
+  const destRoot = path.resolve(destDir);
+  let totalSize = 0;
+  const htmlFiles = [];
+
+  for (const entry of entries) {
+    const name = entry.entryName;
+
+    // Zip-slip: mutlak yol veya ../ ile dışarı çıkış
+    const normalized = path.normalize(name).replace(/^(\.\.(\/|\\|$))+/, '');
+    if (path.isAbsolute(normalized) || normalized.startsWith('..')) {
+      return { ok: false, error: 'Paket güvenlik nedeniyle reddedildi (geçersiz yol)' };
+    }
+
+    const ext = path.extname(normalized).toLowerCase();
+    if (DANGEROUS_EXT.has(ext)) {
+      return { ok: false, error: 'Pakette izin verilmeyen dosya türü var: ' + ext };
+    }
+
+    const target = path.resolve(destRoot, normalized);
+    if (!target.startsWith(destRoot + path.sep) && target !== destRoot) {
+      return { ok: false, error: 'Paket güvenlik nedeniyle reddedildi' };
+    }
+
+    totalSize += entry.header.size;
+    if (totalSize > MAX_ZIP_SIZE) {
+      return { ok: false, error: 'Paket içeriği çok büyük (maks. 100MB)' };
+    }
+
+    if (ext === '.html' || ext === '.htm') htmlFiles.push(normalized);
+  }
+
+  if (htmlFiles.length === 0) {
+    return { ok: false, error: 'Pakette index.html bulunamadı' };
+  }
+
+  // Giriş dosyası: index.html tercih edilir, yoksa en kısa yollu html
+  const entry =
+    htmlFiles.find((f) => path.basename(f).toLowerCase() === 'index.html') ||
+    htmlFiles.slice().sort((a, b) => a.length - b.length)[0];
+
+  try {
+    zip.extractAllTo(destRoot, true);
+  } catch (e) {
+    return { ok: false, error: 'Paket açılamadı: ' + e.message };
+  }
+
+  return { ok: true, entry };
+}
+
 // Oyun dosyaları sandbox iframe içinde çalışır: izin verilen tek yetki 'allow-scripts'
+const GAME_CSP =
+  "default-src 'self' data: blob:; img-src 'self' data: blob:; media-src 'self' data: blob: https: http:; " +
+  "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' data: blob:; " +
+  "font-src 'self' data: blob:; worker-src 'self' blob:";
+
+function findGame(id) {
+  return db.files.find((f) => f.id === id && f.kind === 'game');
+}
+
+function gameDir(file) {
+  // Paket (zip) ise dosya alanı aslında bir dizin
+  return file.mode === 'bundle' ? path.join(GAME_DIR, file.filename) : GAME_DIR;
+}
+
 function serveGame(req, res) {
-  const file = db.files.find((f) => f.id === req.params.id && f.kind === 'game');
+  const file = findGame(req.params.id);
   if (!file) return res.status(404).send('Oyun bulunamadı');
-  const filePath = path.join(GAME_DIR, file.filename);
+
+  const base = path.resolve(gameDir(file));
+  const rel = file.mode === 'bundle' ? file.entry : file.filename;
+  const filePath = path.resolve(base, rel);
+
+  // Dizin dışına çıkış koruması
+  if (file.mode === 'bundle' && filePath !== base && !filePath.startsWith(base + path.sep)) {
+    return res.status(403).send('Yasak');
+  }
   if (!fs.existsSync(filePath)) return res.status(404).send('Dosya yok');
+
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Content-Security-Policy', "default-src 'self' data: blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'");
-  fs.createReadStream(filePath).pipe(res);
+  res.setHeader('Content-Security-Policy', GAME_CSP);
+
+  if (file.mode !== 'bundle') {
+    return fs.createReadStream(filePath).pipe(res);
+  }
+
+  // Paket oyununda göreli yolların doğru çalışması için <base> eklenir
+  fs.readFile(filePath, 'utf8', (err, html) => {
+    if (err) return res.status(500).send('Okuma hatası');
+    const baseTag = `<base href="/g/${file.id}/">`;
+    let out;
+    if (/<head[^>]*>/i.test(html)) out = html.replace(/<head[^>]*>/i, (m) => m + baseTag);
+    else if (/<html[^>]*>/i.test(html)) out = html.replace(/<html[^>]*>/i, (m) => m + '<head>' + baseTag + '</head>');
+    else out = baseTag + html;
+    res.send(out);
+  });
 }
 app.get('/game/:id', serveGame);
+
+// Paket içindeki statik dosyalar (js, css, ses, görsel...)
+app.use((req, res, next) => {
+  const m = req.path.match(/^\/g\/([a-z0-9]+)(\/.*)?$/i);
+  if (!m) return next();
+
+  const file = findGame(m[1]);
+  if (!file || file.mode !== 'bundle') return res.status(404).send('Oyun bulunamadı');
+
+  const base = path.resolve(gameDir(file));
+  let rel = decodeURIComponent(m[2] || '/index.html');
+  if (rel.endsWith('/')) rel += 'index.html';
+  rel = rel.replace(/^\/+/, '');
+
+  const target = path.resolve(base, rel);
+  if (target !== base && !target.startsWith(base + path.sep)) return res.status(403).send('Yasak');
+  if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return res.status(404).send('Dosya yok');
+
+  // HTML dosyaları da CSP ile servis edilir
+  if (/\.(html?)$/i.test(target)) res.setHeader('Content-Security-Policy', GAME_CSP);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.sendFile(target);
+});
 
 // Tam ekran oyun sayfası
 function escapeHtml(s) {
@@ -268,8 +412,8 @@ app.get('/play/:id', (req, res) => {
   <button class="btn" id="hideBtn">👁 Barı Gizle</button>
   <button class="btn" onclick="history.back()">← Geri</button>
 </div>
-<iframe id="frame" class="game-frame" sandbox="allow-scripts" src="/game/${file.id}"></iframe>
-<div id="hint">İçeriğe tıkla — oyun oynamaya başlamak için fare/klavye gerekir</div>
+<iframe id="frame" class="game-frame" sandbox="allow-scripts" allow="autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write" src="/game/${file.id}"></iframe>
+<div id="hint">🔊 Ses için oyunun içine bir kez tıkla — tam ekran için <b>F</b> tuşu</div>
 <script>
   var frame = document.getElementById('frame');
   var bar = document.getElementById('bar');
@@ -352,8 +496,10 @@ app.post('/api/posts', auth, upload.fields([{ name: 'video', maxCount: 1 }, { na
 });
 
 function registerFile(file, kind, user, title) {
+  const id = uid();
+  const ext = path.extname(file.originalname).toLowerCase();
   const entry = {
-    id: uid(),
+    id,
     owner: user.id,
     kind,
     filename: file.filename,
@@ -362,10 +508,43 @@ function registerFile(file, kind, user, title) {
     size: file.size,
     title: String(title || path.parse(file.originalname).name).slice(0, 80),
     createdAt: Date.now(),
+    mode: 'single', // 'single' = tek html, 'bundle' = zip paketi
+    entry: null,    // paketteki giriş html dosyası
   };
+
+  // ZIP paketi: tüm oyun dosyalarını aç
+  if (kind === 'game' && ext === '.zip') {
+    const destDir = path.join(GAME_DIR, id);
+    fs.mkdirSync(destDir, { recursive: true });
+    const result = extractGameZip(file.path, destDir);
+
+    // Geçici zip dosyasını kaldır
+    fs.unlink(file.path, () => {});
+
+    if (!result.ok) {
+      fs.rmSync(destDir, { recursive: true, force: true });
+      throw new Error(result.error);
+    }
+
+    entry.mode = 'bundle';
+    entry.filename = id; // dizin adı olarak kullanılır
+    entry.entry = result.entry;
+    entry.size = dirSize(destDir);
+  }
+
   db.files.push(entry);
   saveDb();
   return entry;
+}
+
+function dirSize(dir) {
+  let total = 0;
+  for (const name of fs.readdirSync(dir)) {
+    const p = path.join(dir, name);
+    const st = fs.statSync(p);
+    total += st.isDirectory() ? dirSize(p) : st.size;
+  }
+  return total;
 }
 
 function shapePost(post, viewer) {
@@ -425,9 +604,17 @@ app.delete('/api/posts/:id', auth, (req, res) => {
     const fIndex = db.files.findIndex((f) => f.id === post.fileId);
     if (fIndex !== -1) {
       const file = db.files[fIndex];
-      const dir = file.kind === 'game' ? GAME_DIR : VIDEO_DIR;
-      const filePath = path.join(dir, file.filename);
-      fs.unlink(filePath, (err) => { if (err && err.code !== 'ENOENT') console.error('Dosya silinemedi:', err.message); });
+      if (file.mode === 'bundle') {
+        // Zip paketi: tüm dizini kaldır
+        fs.rm(path.join(GAME_DIR, file.filename), { recursive: true, force: true }, (err) => {
+          if (err) console.error('Paket silinemedi:', err.message);
+        });
+      } else {
+        const dir = file.kind === 'game' ? GAME_DIR : VIDEO_DIR;
+        fs.unlink(path.join(dir, file.filename), (err) => {
+          if (err && err.code !== 'ENOENT') console.error('Dosya silinemedi:', err.message);
+        });
+      }
       db.files.splice(fIndex, 1);
     }
   }

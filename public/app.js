@@ -48,6 +48,108 @@ function timeAgo(ts) {
 
 function closeModal(id) { $(id).classList.add('hidden'); }
 
+// ------------------------------------------------------------- Bildirimler
+let audioCtx = null;
+
+/** Mesaj geldiğinde çalan kısa bildirim sesi (dosya gerekmez) */
+function playNotifSound() {
+  if (localStorage.getItem('ms_sound') === '0') return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+
+    const now = audioCtx.currentTime;
+    const notes = [
+      { f: 988, t: 0, d: 0.12 },   // B5
+      { f: 1319, t: 0.11, d: 0.2 }, // E6
+    ];
+    notes.forEach((n) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = n.f;
+      gain.gain.setValueAtTime(0.0001, now + n.t);
+      gain.gain.exponentialRampToValueAtTime(0.22, now + n.t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.d);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now + n.t);
+      osc.stop(now + n.t + n.d + 0.05);
+    });
+  } catch (e) { /* ses çalınamadıysa sessizce geç */ }
+}
+
+/** Masaüstü bildirimi (izin verilmişse) */
+function desktopNotify(title, body, tag) {
+  if (localStorage.getItem('ms_notif') !== '1') return;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    new Notification(title, { body: String(body).slice(0, 140), tag: tag || 'mediascript' });
+  } catch (e) { /* yoksay */ }
+}
+
+/** Gelen mesaj için tüm bildirimleri tetikler */
+function notifyIncoming(title, body, opts = {}) {
+  const { sound = true, toastMsg = null } = opts;
+  if (sound) playNotifSound();
+  desktopNotify(title, body, 'ms-' + title);
+  if (toastMsg) toast(toastMsg);
+}
+
+function updateNotifBtn() {
+  const btn = $('notifBtn');
+  if (!btn) return;
+  const granted = 'Notification' in window && Notification.permission === 'granted';
+  const on = granted && localStorage.getItem('ms_notif') === '1';
+  const soundOn = localStorage.getItem('ms_sound') !== '0';
+  btn.textContent = on ? '🔔 Bildirim' : soundOn ? '🔕 Ses' : '🔕 Kapalı';
+  btn.style.opacity = on || soundOn ? '1' : '.6';
+}
+
+$('notifBtn').addEventListener('click', async () => {
+  // Ses + masaüstü bildirimi birlikte açılır/kapatılır
+  const currentlyOn = localStorage.getItem('ms_notif') === '1';
+
+  if (!currentlyOn) {
+    if (!('Notification' in window)) {
+      localStorage.setItem('ms_sound', '1');
+      toast('Masaüstü bildirim desteklenmiyor, sesli bildirim açıldı 🔊');
+      playNotifSound();
+      updateNotifBtn();
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      localStorage.setItem('ms_sound', '1');
+      toast('Tarayıcı masaüstü bildirimini engellemiş. Sesli bildirim açık 🔊', true);
+      playNotifSound();
+      updateNotifBtn();
+      return;
+    }
+    if (Notification.permission !== 'granted') {
+      try {
+        const p = await Notification.requestPermission();
+        if (p !== 'granted') {
+          localStorage.setItem('ms_sound', '1');
+          toast('İzin verilmedi, sadece sesli bildirim açıldı 🔊');
+          playNotifSound();
+          updateNotifBtn();
+          return;
+        }
+      } catch (e) { /* yoksay */ }
+    }
+    localStorage.setItem('ms_notif', '1');
+    localStorage.setItem('ms_sound', '1');
+    playNotifSound();
+    toast('Bildirimler açıldı 🔔 (ses + masaüstü)');
+  } else {
+    localStorage.setItem('ms_notif', '0');
+    localStorage.setItem('ms_sound', '0');
+    toast('Bildirimler kapatıldı 🔕');
+  }
+  updateNotifBtn();
+});
+
 // ------------------------------------------------------------- Kimlik
 function showAuth() {
   $('authModal').classList.remove('hidden');
@@ -69,6 +171,10 @@ function enterApp() {
   loadFeed();
   loadGames();
   connectWs();
+  updateNotifBtn();
+  if ('Notification' in window && Notification.permission === 'default') {
+    setTimeout(() => toast('🔔 Mesaj bildirimi için üstteki "Bildirim" butonuna tıkla'), 1200);
+  }
   navigate('feed');
 }
 
@@ -93,6 +199,7 @@ $('authForm').addEventListener('submit', async (e) => {
     currentUser = data.user;
     localStorage.setItem('ms_token', token);
     enterApp();
+    updateNotifBtn();
     toast(mode === 'login' ? 'Hoş geldin, ' + data.user.username + '!' : 'Hesabın oluşturuldu 🎉');
   } catch (err) {
     $('authError').textContent = err.message;
@@ -140,9 +247,9 @@ function bindFileInput(inputId, kind) {
   $(inputId).addEventListener('change', (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    const max = kind === 'video' ? 200 * 1024 * 1024 : 10 * 1024 * 1024;
+    const max = kind === 'video' ? 200 * 1024 * 1024 : 100 * 1024 * 1024;
     if (file.size > max) {
-      toast('Dosya çok büyük (maks. ' + (kind === 'video' ? '200MB' : '10MB') + ')', true);
+      toast('Dosya çok büyük (maks. ' + (kind === 'video' ? '200MB' : '100MB') + ')', true);
       e.target.value = '';
       return;
     }
@@ -217,7 +324,7 @@ function postHtml(p) {
     ? p.file.kind === 'video'
       ? `<div class="post-media"><video controls preload="metadata" src="${esc(p.file.url)}"></video></div>
          <div class="post-filetitle">🎥 ${esc(p.file.title)}</div>`
-      : `<iframe class="game-frame" sandbox="allow-scripts" src="${esc(p.file.url)}" title="${esc(p.file.title)}" loading="lazy"></iframe>
+      : `<iframe class="game-frame" sandbox="allow-scripts" allow="autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write" src="${esc(p.file.url)}" title="${esc(p.file.title)}" loading="lazy"></iframe>
          <div class="post-filetitle game-bar">
            <span>🎮 ${esc(p.file.title)}</span>
            <span class="game-actions">
@@ -373,27 +480,42 @@ function connectWs() {
     const data = JSON.parse(ev.data);
 
     if (data.type === 'chat') {
-      chatCache.global.push(data.message);
+      const m = data.message;
+      chatCache.global.push(m);
       if (chatCache.global.length > 300) chatCache.global.shift();
-      if (currentChat.type === 'global') appendMsg(data.message, false);
-      else if (!document.querySelector('#view-chat').classList.contains('hidden')) {
-        // sohbet açık değilse
+
+      const chatVisible = !document.querySelector('#view-chat').classList.contains('hidden');
+      const viewingGlobal = currentChat.type === 'global' && chatVisible;
+
+      if (viewingGlobal && !document.hidden) {
+        appendMsg(m);
       } else {
-        unread++; updateBadge();
+        unread++;
+        updateBadge();
+        if (m.from !== currentUser.username) {
+          notifyIncoming('🌍 Genel Sohbet', m.from + ': ' + m.text, {
+            toastMsg: '🌍 ' + m.from + ': ' + m.text.slice(0, 40),
+          });
+        }
       }
-      if (currentChat.type !== 'global') { unread++; updateBadge(); }
     }
 
     if (data.type === 'dm') {
       const m = data.message;
-      const key = currentChat.type === 'dm'
-        ? (m.from === currentUser.username ? currentChat.name : m.from)
-        : null;
       chatCache.dm[m.from] = chatCache.dm[m.from] || [];
       chatCache.dm[m.from].push(m);
-      if (key === m.from) appendMsg(m, false);
-      else if (currentChat.type !== 'dm' || key !== m.from) {
-        if (m.from !== currentUser.username) { unread++; updateBadge(); }
+
+      const chatVisible = !document.querySelector('#view-chat').classList.contains('hidden');
+      const viewingThisDm = currentChat.type === 'dm' && currentChat.name === m.from && chatVisible;
+
+      if (viewingThisDm && !document.hidden) {
+        appendMsg(m);
+      } else if (m.from !== currentUser.username) {
+        unread++;
+        updateBadge();
+        notifyIncoming('💬 ' + m.from, m.text, {
+          toastMsg: '📩 Yeni mesaj — ' + m.from + ': ' + m.text.slice(0, 40),
+        });
       }
     }
 

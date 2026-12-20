@@ -51,6 +51,7 @@
   </nav>
   <div class="top-right">
     <span id="onlineDot" class="online">● bağlantısız</span>
+    <button class="btn ghost" id="notifBtn" title="Bildirimleri aç/kapat">🔔 Bildirim</button>
     <button class="btn ghost" id="logoutBtn">Çıkış</button>
   </div>
 </header>
@@ -76,8 +77,8 @@
           <input type="file" id="videoInput" accept="video/mp4,video/webm,video/ogg" hidden>
         </label>
         <label class="btn ghost">
-          🎮 Oyun yükle (.html)
-          <input type="file" id="gameInput" accept=".html,text/html" hidden>
+          🎮 Oyun yükle (.html / .zip)
+          <input type="file" id="gameInput" accept=".html,.zip,text/html,application/zip" hidden>
         </label>
         <input type="text" id="fileTitle" class="inline-input hidden" placeholder="İçerik başlığı">
         <button class="btn primary" id="postBtn">Paylaş</button>
