@@ -320,6 +320,45 @@ app.post('/api/posts/:id/like', auth, (req, res) => {
   res.json({ likes: post.likes.length, liked: i < 0 });
 });
 
+// Gönderi silme (yalnızca sahibi)
+app.delete('/api/posts/:id', auth, (req, res) => {
+  const index = db.posts.findIndex((p) => p.id === req.params.id);
+  if (index === -1) return res.status(404).json({ error: 'Gönderi bulunamadı' });
+  const post = db.posts[index];
+  if (post.userId !== req.user.id) return res.status(403).json({ error: 'Yalnızca kendi gönderini silebilirsin' });
+
+  // Bağlı dosyayı diskten kaldır
+  if (post.fileId) {
+    const fIndex = db.files.findIndex((f) => f.id === post.fileId);
+    if (fIndex !== -1) {
+      const file = db.files[fIndex];
+      const dir = file.kind === 'game' ? GAME_DIR : VIDEO_DIR;
+      const filePath = path.join(dir, file.filename);
+      fs.unlink(filePath, (err) => { if (err && err.code !== 'ENOENT') console.error('Dosya silinemedi:', err.message); });
+      db.files.splice(fIndex, 1);
+    }
+  }
+
+  db.posts.splice(index, 1);
+  saveDb();
+  res.json({ ok: true });
+});
+
+// Yorum silme (yalnızca sahibi)
+app.delete('/api/comments/:id', auth, (req, res) => {
+  for (const post of db.posts) {
+    const i = post.comments.findIndex((c) => c.id === req.params.id);
+    if (i === -1) continue;
+    if (post.comments[i].userId !== req.user.id) {
+      return res.status(403).json({ error: 'Yalnızca kendi yorumunu silebilirsin' });
+    }
+    post.comments.splice(i, 1);
+    saveDb();
+    return res.json({ ok: true });
+  }
+  return res.status(404).json({ error: 'Yorum bulunamadı' });
+});
+
 app.post('/api/posts/:id/comments', auth, (req, res) => {
   if (!rateLimit('cmt:' + req.user.id, 20, 60_000)) {
     return res.status(429).json({ error: 'Çok fazla yorum yaptınız' });

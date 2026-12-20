@@ -122,7 +122,12 @@ function navigate(view) {
   if (view === 'games') loadGames();
   if (view === 'chat') { unread = 0; updateBadge(); scrollChat(); }
 }
-document.querySelectorAll('.navbtn').forEach((b) => b.addEventListener('click', () => navigate(b.dataset.view)));
+document.querySelectorAll('.navbtn').forEach((b) =>
+  b.addEventListener('click', () => {
+    if (b.dataset.view === 'profile' && currentUser) openProfile(currentUser.username);
+    else navigate(b.dataset.view);
+  })
+);
 
 function updateBadge() {
   const badge = $('chatBadge');
@@ -216,9 +221,13 @@ function postHtml(p) {
          <div class="post-filetitle">🎮 ${esc(p.file.title)} — tam ekran oynamak için başlığa tıkla</div>`
     : '';
 
+  const isOwner = currentUser && p.author.id === currentUser.id;
+
   const comments = p.comments
     .map(
       (c) => `<div class="comment"><b>${esc(c.author.username)}</b> · ${timeAgo(c.createdAt)}<br>${esc(c.text)}
+        ${currentUser && c.author.id === currentUser.id
+          ? `<button class="linkbtn tiny" onclick="deleteComment('${c.id}')">sil</button>` : ''}
         <button class="linkbtn tiny" onclick="report('comment','${c.id}')">bildir</button></div>`
     )
     .join('');
@@ -237,6 +246,7 @@ function postHtml(p) {
     <div class="post-actions">
       <button class="action-btn ${p.liked ? 'liked' : ''}" onclick="likePost('${p.id}', this)">❤ ${p.likes}</button>
       <button class="action-btn" onclick="toggleComments('${p.id}')">💬 ${p.comments.length}</button>
+      ${isOwner ? `<button class="action-btn" onclick="deletePost('${p.id}')">🗑 Sil</button>` : ''}
       <button class="action-btn" onclick="report('post','${p.id}')">🚩 Bildir</button>
     </div>
     <div class="comments hidden" id="comments-${p.id}">
@@ -265,6 +275,31 @@ async function likePost(id, btn) {
     btn.classList.toggle('liked', data.liked);
   } catch (err) { toast(err.message, true); }
 }
+
+async function deletePost(id) {
+  if (!confirm('Bu gönderiyi kalıcı olarak silmek istediğine emin misin?')) return;
+  try {
+    await api('/api/posts/' + id, { method: 'DELETE' });
+    toast('Gönderi silindi 🗑');
+    const el = document.getElementById('post-' + id);
+    if (el) el.remove();
+    else loadFeed();
+    if (!$('view-profile').classList.contains('hidden')) loadProfilePosts();
+    loadGames();
+  } catch (err) { toast(err.message, true); }
+}
+window.deletePost = deletePost;
+
+async function deleteComment(id) {
+  if (!confirm('Bu yorumu silmek istediğine emin misin?')) return;
+  try {
+    await api('/api/comments/' + id, { method: 'DELETE' });
+    toast('Yorum silindi 🗑');
+    loadFeed();
+    if (!$('view-profile').classList.contains('hidden')) loadProfilePosts();
+  } catch (err) { toast(err.message, true); }
+}
+window.deleteComment = deleteComment;
 
 function toggleComments(id) {
   document.getElementById('comments-' + id).classList.toggle('hidden');
@@ -437,8 +472,22 @@ $('chatForm').addEventListener('submit', (e) => {
 });
 
 // ------------------------------------------------------------- Profil
+let currentProfileUser = null;
+
+async function loadProfilePosts() {
+  if (!currentProfileUser) return;
+  try {
+    const data = await api('/api/users/' + encodeURIComponent(currentProfileUser));
+    $('profilePosts').innerHTML = data.posts.length
+      ? data.posts.map(postHtml).join('')
+      : `<div class="card muted">Bu kullanıcının gönderisi yok.</div>`;
+  } catch (err) { toast(err.message, true); }
+}
+window.loadProfilePosts = loadProfilePosts;
+
 function openProfile(username) {
   navigate('profile');
+  currentProfileUser = username;
   api('/api/users/' + encodeURIComponent(username))
     .then((data) => {
       $('profileAvatar').textContent = data.user.username[0].toUpperCase();
