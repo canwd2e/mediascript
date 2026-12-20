@@ -187,7 +187,9 @@ document.querySelectorAll('.tab[data-auth]').forEach((tab) => {
   tab.addEventListener('click', () => {
     document.querySelectorAll('.tab[data-auth]').forEach((t) => t.classList.remove('active'));
     tab.classList.add('active');
-    $('authSubmit').textContent = tab.dataset.auth === 'login' ? 'Giriş Yap' : 'Kayıt Ol';
+    const isReg = tab.dataset.auth === 'register';
+    $('authSubmit').textContent = isReg ? 'Kayıt Ol' : 'Giriş Yap';
+    $('kvkkCheck').classList.toggle('hidden', !isReg);
     $('authError').classList.add('hidden');
   });
 });
@@ -195,10 +197,15 @@ document.querySelectorAll('.tab[data-auth]').forEach((tab) => {
 $('authForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const mode = document.querySelector('.tab.active').dataset.auth;
+  if (mode === 'register' && !$('kvkkAgree').checked) {
+    $('authError').textContent = 'Devam etmek için KVKK metnini onaylamanız gerekiyor.';
+    $('authError').classList.remove('hidden');
+    return;
+  }
   try {
     const data = await api('/api/' + mode, {
       method: 'POST',
-      json: { username: $('authUser').value.trim(), password: $('authPass').value },
+      json: { username: $('authUser').value.trim(), password: $('authPass').value, kvkk: $('kvkkAgree').checked },
     });
     token = data.token;
     currentUser = data.user;
@@ -670,6 +677,10 @@ function connectWs() {
       $('chatOnline').textContent = data.online + ' kişi çevrimiçi';
     }
 
+    if (data.type === 'msg_deleted') {
+      removeMsgFromUi(data.id);
+    }
+
     if (data.type === 'error') toast(data.error, true);
   };
 }
@@ -679,12 +690,36 @@ function appendMsg(m, mine) {
   const box = $('chatMessages');
   const isMine = m.from === currentUser.username;
   const div = document.createElement('div');
-  div.className = 'msg' + (isMine ? ' mine' : '');
+  div.className = 'msg' + (isMine ? 'mine' : '');
+  div.dataset.id = m.id;
   div.innerHTML = `<div class="bubble">${esc(m.text)}</div>
     <div class="msg-meta"><span>${esc(m.from)}</span><span>${timeAgo(m.createdAt)}</span>
-    ${!isMine ? `<button class="linkbtn" onclick="report('message','${m.id}')">bildir</button>` : ''}</div>`;
+    ${isMine
+      ? `<button class="linkbtn danger" onclick="deleteMsg('${m.id}')" title="Mesajı sil">🗑 sil</button>`
+      : `<button class="linkbtn" onclick="report('message','${m.id}')">bildir</button>`}</div>`;
   box.appendChild(div);
   scrollChat();
+}
+
+/** Kendi mesajını sil (KVKK hakkı) */
+async function deleteMsg(id) {
+  if (!confirm('Bu mesajı silmek istediğine emin misin?')) return;
+  try {
+    await api('/api/messages/' + id, { method: 'DELETE' });
+    document.querySelectorAll(`.msg[data-id="${id}"]`).forEach((el) => el.remove());
+    toast('Mesaj silindi 🗑');
+  } catch (err) { toast(err.message, true); }
+}
+window.deleteMsg = deleteMsg;
+
+/** Sunucudan gelen silme bildirimini uygula */
+function removeMsgFromUi(id) {
+  document.querySelectorAll(`.msg[data-id="${id}"]`).forEach((el) => el.remove());
+  chatCache.global = chatCache.global.filter((m) => m.id !== id);
+  for (const key of Object.keys(chatCache.dm)) {
+    chatCache.dm[key] = chatCache.dm[key].filter((m) => m.id !== id);
+  }
+  if (currentUser) loadDmList(); // konuşma listesindeki son mesajı tazele
 }
 
 function scrollChat() {
@@ -838,6 +873,46 @@ function messageCurrentProfile() {
 }
 window.messageCurrentProfile = messageCurrentProfile;
 
+// ------------------------------------------------------- KVKK Hakları (m.11)
+/** Verilerinin bir kopyasını indir */
+async function exportMyData() {
+  try {
+    const res = await fetch('/api/me/export', { headers: { Authorization: 'Bearer ' + token } });
+    if (!res.ok) throw new Error('İndirme başarısız');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mediascript-verilerim.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast('Verilerin indirildi ⬇');
+  } catch (err) { toast(err.message, true); }
+}
+window.exportMyData = exportMyData;
+
+/** Hesabını ve tüm verilerini kalıcı olarak sil */
+async function deleteAccount() {
+  const password = prompt(
+    'Hesabını ve tüm verilerini kalıcı olarak sileceksin (KVKK m.11/6).\n\n' +
+    '• Gönderilerin, yorumların, mesajların silinir\n' +
+    '• Yüklediğin videolar ve oyunlar kaldırılır\n' +
+    '• Bu işlem GERİ ALINAMAZ\n\n' +
+    'Devam etmek için şifreni gir:'
+  );
+  if (password === null) return;
+  if (!password) { toast('Şifre girilmedi', true); return; }
+  try {
+    await api('/api/me', { method: 'DELETE', json: { password } });
+    localStorage.removeItem('ms_token');
+    toast('Hesabın ve verilerin silindi 👋');
+    setTimeout(() => location.reload(), 1200);
+  } catch (err) { toast(err.message, true); }
+}
+window.deleteAccount = deleteAccount;
+
 $('chatForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = $('chatText').value.trim();
@@ -873,6 +948,7 @@ function openProfile(username) {
       $('profileBio').disabled = !isOwn;
       $('saveBioBtn').style.display = isOwn ? '' : 'none';
       $('msgBtn').style.display = isOwn ? 'none' : '';
+      $('kvkkActions').style.display = isOwn ? '' : 'none';
       $('profilePosts').innerHTML = data.posts.length
         ? data.posts.map(postHtml).join('')
         : `<div class="card muted">Bu kullanıcının gönderisi yok.</div>`;

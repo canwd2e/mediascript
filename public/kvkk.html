@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KVKK Aydınlatma Metni — Mediascript</title>
+<meta name="description" content="Mediascript KVKK aydınlatma metni: kişisel verilerinizin işlenmesi, saklanması ve haklarınız hakkında bilgilendirme.">
+<style>
+  :root { --bg:#0d0f14; --card:#161a22; --border:#2a3040; --text:#e8ecf4; --muted:#8b93a7; --accent:#6c8cff; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; line-height:1.7; }
+  .wrap { max-width:820px; margin:0 auto; padding:40px 20px 80px; }
+  header { border-bottom:1px solid var(--border); padding:18px 20px; background:rgba(13,15,20,.9); position:sticky; top:0; backdrop-filter:blur(10px); }
+  .inner { max-width:820px; margin:0 auto; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .brand { font-weight:800; font-size:18px; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  h1 { font-size:30px; margin:10px 0 6px; }
+  h2 { font-size:19px; margin:34px 0 10px; color:var(--accent); }
+  p, li { color:#c9d0e0; font-size:15px; margin-bottom:10px; }
+  ul, ol { padding-left:22px; }
+  .meta { color:var(--muted); font-size:13px; margin-bottom:26px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:20px 22px; margin:16px 0; }
+  .warn { border-left:3px solid #ffb454; }
+  table { width:100%; border-collapse:collapse; margin:12px 0; font-size:14px; }
+  th, td { border:1px solid var(--border); padding:10px 12px; text-align:left; vertical-align:top; }
+  th { background:#1d222d; color:var(--text); }
+  td { color:#c9d0e0; }
+  footer { border-top:1px solid var(--border); margin-top:50px; padding-top:20px; color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="inner">
+    <span class="brand">🎬 Mediascript</span>
+    <span><a href="/">← Ana sayfaya dön</a></span>
+  </div>
+</header>
+
+<div class="wrap">
+  <h1>KVKK Aydınlatma Metni</h1>
+  <p class="meta">Son güncelleme: 20 Aralık 2026 · 6698 sayılı Kişisel Verilerin Korunması Kanunu kapsamında hazırlanmıştır.</p>
+
+  <div class="card warn">
+    <p><strong>Önemli:</strong> Bu metin genel bir bilgilendirme amaçlıdır ve hukuki danışmanlık yerine geçmez. Gerçek bir yayın öncesi bir avukat tarafından gözden geçirilmesi önerilir.</p>
+  </div>
+
+  <h2>1. Veri Sorumlusu</h2>
+  <p>6698 sayılı Kişisel Verilerin Korunması Kanunu ("KVKK") uyarınca kişisel verileriniz, veri sorumlusu sıfatıyla <strong>Mediascript</strong> platformu tarafından aşağıda açıklanan kapsamda işlenebilmektedir.</p>
+
+  <h2>2. Hangi Veriler İşleniyor?</h2>
+  <table>
+    <tr><th>Veri kategorisi</th><th>Örnekler</th><th>Nasıl elde ediliyor</th></tr>
+    <tr><td>Kimlik</td><td>Kullanıcı adı</td><td>Üyelik sırasında siz tarafınızdan</td></tr>
+    <tr><td>İletişim</td><td>E-posta adresi (varsa)</td><td>Üyelik sırasında siz tarafınızdan</td></tr>
+    <tr><td>İçerik</td><td>Paylaştığınız gönderiler, yorumlar, mesajlar, yüklediğiniz video ve oyun dosyaları</td><td>Platformu kullanırken siz tarafınızdan</td></tr>
+    <tr><td>İşlem güvenliği</td><td>Oturum anahtarları, IP adresi, zaman damgası, hız sınırı sayaçları</td><td>Sistem tarafından otomatik</td></tr>
+    <tr><td>Hesap durumu</td><td>Üyelik tarihi, bildirim/rapor geçmişleri, askıya alma durumu</td><td>Sistem tarafından otomatik</td></tr>
+  </table>
+  <p><strong>Şifreniz</strong> yalnızca geri döndürülemez şekilde (bcrypt) hash'lenerek saklanır; düz metin olarak hiçbir yerde tutulmaz.</p>
+
+  <h2>3. İşleme Amaçları</h2>
+  <ul>
+    <li>Üyelik oluşturmanın ve oturum açmanın sağlanması</li>
+    <li>Video, oyun ve metin paylaşımı özelliklerinin çalıştırılması</li>
+    <li>Özel mesajlaşma ve genel sohbet özelliklerinin sunulması</li>
+    <li>Spam, kötüye kullanım ve yasadışı içeriklerin önlenmesi</li>
+    <li>Bildirim (rapor) sistemi üzerinden içeriğin incelenmesi ve moderasyon</li>
+    <li>Hizmet kalitesinin ölçülmesi ve güvenlik önlemlerinin alınması</li>
+  </ul>
+
+  <h2>4. Hukuki Sebep</h2>
+  <p>Kişisel verileriniz KVKK m.5/2-c <strong>("sözleşmenin kurulması ve ifası için gerekli olması")</strong> ve m.5/2-f <strong>("meşru menfaat")</strong> hukuki sebeplerine dayanılarak işlenmektedir. Üyelik sırasında gösterdiğiniz <strong>açık rıza</strong> ayrıca alınmaktadır.</p>
+
+  <h2>5. Aktarım</h2>
+  <p>Verileriniz yalnızca hizmetin sunulması için gerekli olan tedarikçilerle paylaşılır:</p>
+  <table>
+    <tr><th>Tedarikçi</th><th>Amaç</th><th>Ülke</th></tr>
+    <tr><td>Railway (barındırma)</td><td>Uygulamanın çalıştırılması ve verilerin saklanması</td><td>AB / ABD</td></tr>
+    <tr><td>GitHub (kod deposu)</td><td>Uygulama kodunun saklanması</td><td>ABD</td></tr>
+  </table>
+  <p>Yasal zorunluluk hâlinde yetkili kamu kurumlarıyla paylaşım yapılabilir. Aksi hâlde üçüncü kişilere satılmaz, pazarlama amacıyla kullanılmaz.</p>
+
+  <h2>6. Saklama Süresi</h2>
+  <ul>
+    <li>Üyelik bilgileri: hesabınız aktif olduğu sürece</li>
+    <li>Gönderi, yorum ve mesajlar: siz silene kadar veya moderasyon kararıyla kaldırılana kadar</li>
+    <li>Hesabınızı sildiğinizde tüm verileriniz 30 gün içinde kalıcı olarak kaldırılır</li>
+  </ul>
+
+  <h2>7. Çerez ve Yerel Depolama</h2>
+  <p>Mediascript, giriş yapabilmeniz için <strong>tarayıcınızın yerel depolama alanında (localStorage)</strong> bir oturum anahtarı tutar. Reklam, takip veya profil çıkarma çerezi kullanılmaz. Üçüncü taraf çerez yerleştirilmez.</p>
+
+  <h2>8. Haklarınız (KVKK m.11)</h2>
+  <p>Şu haklara sahipsiniz:</p>
+  <ol>
+    <li>Kişisel verinizin işlenip işlenmediğini öğrenme</li>
+    <li>İşlenmişse buna ilişkin bilgi talep etme</li>
+    <li>İşlenme amacını ve amacına uygun kullanılıp kullanılmadığını öğrenme</li>
+    <li>Yurt içinde veya yurt dışında aktarıldığı üçüncü kişileri bilme</li>
+    <li>Eksik veya yanlış işlenmiş olması hâlinde düzeltilmesini isteme</li>
+    <li><strong>Silinmesini veya yok edilmesini isteme</strong></li>
+    <li>Düzeltme/silme işlemlerinin aktarılan üçüncü kişilere bildirilmesini isteme</li>
+    <li>Münhasıran otomatik sistemlerle analiz sonucu aleyhinize bir sonuç doğmasına itiraz etme</li>
+    <li>Kanuna aykırı işleme sebebiyle zarara uğramanız hâlinde zararın giderilmesini talep etme</li>
+  </ol>
+
+  <h2>9. Haklarınızı Nasıl Kullanırsınız?</h2>
+  <div class="card">
+    <p><strong>Hızlı yöntem (önerilen):</strong> Profil sayfanızdaki <a href="/">"Verilerini indir"</a> ve <a href="/">"Hesabını sil"</a> düğmelerini kullanabilirsiniz.</p>
+    <p><strong>Diğer yöntem:</strong> Talebinizi kullanıcı adınızla birlikte iletebilirsiniz. Başvurular en geç <strong>30 gün</strong> içinde sonuçlandırılır.</p>
+  </div>
+
+  <h2>10. Güvenlik</h2>
+  <ul>
+    <li>Şifreler bcrypt ile hash'lenir</li>
+    <li>Oturum anahtarları rastgele üretilir ve sınırlı sayıda tutulur</li>
+    <li>Dosya yüklemeleri tür doğrulamasından geçer, oyunlar sandbox içinde çalışır</li>
+    <li>Yol güvenliği (path traversal) ve hız sınırı (rate limiting) uygulanır</li>
+    <li>İçerik bildirimleri ve otomatik filtreleme ile yasadışı içerik engellenir</li>
+  </ul>
+
+  <h2>11. Çocukların Kişisel Verileri</h2>
+  <p>Platform <strong>13 yaşından küçük</strong> bireyler için tasarlanmamıştır. 13 yaş altı bir çocuğun verisinin işlendiğini düşünüyorsanız bizimle iletişime geçin; veriler derhal silinir.</p>
+
+  <h2>12. Değişiklikler</h2>
+  <p>Bu metin zaman zaman güncellenebilir. Güncel sürüm her zaman bu sayfada yayımlanır.</p>
+
+  <footer>
+    <p>© 2026 Mediascript · <a href="/">Ana sayfa</a> · <a href="/kurallar">Topluluk Kuralları</a></p>
+  </footer>
+</div>
+</body>
+</html>

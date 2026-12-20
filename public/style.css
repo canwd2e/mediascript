@@ -181,6 +181,11 @@ main { max-width: 780px; margin: 0 auto; padding: 24px 16px 60px; }
   border-radius: 8px; color: var(--text); padding: 9px 11px; font-size: 13px; min-width: 0;
 }
 .profile-actions { display: flex; gap: 8px; }
+.kvkk-actions { margin-top: 10px; }
+.kvkk-check { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; color: var(--muted); text-align: left; margin: 4px 0 8px; cursor: pointer; line-height: 1.5; }
+.kvkk-check input { margin-top: 3px; accent-color: var(--accent); flex-shrink: 0; }
+.kvkk-check a { color: var(--accent); }
+.linkbtn.danger { color: var(--danger); }
 .post-msg { margin-left: auto; align-self: center; }
 .chat-main { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .chat-header { padding: 14px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; font-weight: 700; }

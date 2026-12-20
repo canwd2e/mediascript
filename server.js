@@ -122,6 +122,10 @@ function publicUser(u) {
 // --------------------------------------------------------------------- Kayıt
 app.post('/api/register', async (req, res) => {
   const { username, password } = req.body || {};
+  // KVKK açık rızası zorunlu
+  if (req.body?.kvkk !== true) {
+    return res.status(400).json({ error: 'KVKK aydınlatma metnini okuyup onaylamanız gerekiyor' });
+  }
   if (!/^[a-zA-Z0-9_]{3,20}$/.test(username || '')) {
     return res.status(400).json({ error: 'Kullanıcı adı 3-20 karakter olmalı (harf, rakam, alt çizgi)' });
   }
@@ -1025,6 +1029,102 @@ function shapeMessage(m) {
 }
 
 // ------------------------------------------------------------------- Kurallar
+// KVKK aydınlatma metni (ayrı sayfa)
+app.get('/kvkk', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'kvkk.html'));
+});
+app.get('/kurallar', (req, res) => res.redirect('/?modal=rules'));
+
+// KVKK m.11/4 — kişisel verilerin bir kopyasını indirme hakkı
+app.get('/api/me/export', auth, (req, res) => {
+  const me = req.user;
+  const data = {
+    aciklama: 'Mediascript kişisel veri dışa aktarımı',
+    olusturulma: new Date().toISOString(),
+    hesap: {
+      id: me.id,
+      kullaniciAdi: me.username,
+      biyografi: me.bio || '',
+      uyelikTarihi: new Date(me.createdAt).toISOString(),
+      admin: isAdmin(me),
+      askida: !!me.banned,
+      oturumSayisi: (me.tokens || []).length,
+    },
+    gonderiler: db.posts
+      .filter((p) => p.userId === me.id)
+      .map((p) => ({
+        id: p.id,
+        metin: p.text,
+        tarih: new Date(p.createdAt).toISOString(),
+        begeniSayisi: (p.likes || []).length,
+        yorumlar: (p.comments || []).map((c) => ({ metin: c.text, tarih: new Date(c.createdAt).toISOString() })),
+      })),
+    yorumlar: db.posts
+      .flatMap((p) => (p.comments || []).filter((c) => c.userId === me.id).map((c) => ({ gonderiId: p.id, metin: c.text, tarih: new Date(c.createdAt).toISOString() }))),
+    mesajlar: db.messages
+      .filter((m) => m.from === me.id || m.to === me.id)
+      .map((m) => ({
+        yon: m.from === me.id ? 'giden' : 'gelen',
+        metin: m.text,
+        tarih: new Date(m.createdAt).toISOString(),
+        okundu: m.read !== false,
+      })),
+    bildirimler: db.reports
+      .filter((r) => r.by === me.id)
+      .map((r) => ({ hedefTipi: r.targetType, sebep: r.reason, tarih: new Date(r.createdAt).toISOString() })),
+    tutulanDosyalar: db.files
+      .filter((f) => f.owner === me.id)
+      .map((f) => ({ ad: f.origName, tur: f.kind, boyut: f.size, tarih: new Date(f.createdAt).toISOString() })),
+  };
+  res.setHeader('Content-Disposition', 'attachment; filename="mediascript-verilerim.json"');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.send(JSON.stringify(data, null, 2));
+});
+
+// KVKK m.11/6 — hesabın ve verilerin silinmesi
+app.delete('/api/me', auth, async (req, res) => {
+  const { password } = req.body || {};
+  if (!password) return res.status(400).json({ error: 'Şifrenizi girin' });
+  const ok = await bcrypt.compare(password, req.user.passHash);
+  if (!ok) return res.status(401).json({ error: 'Şifre hatalı' });
+
+  const me = req.user;
+
+  // Gönderileri ve bağlı dosyaları sil
+  for (const post of db.posts.filter((p) => p.userId === me.id)) {
+    if (post.fileId) {
+      const fIndex = db.files.findIndex((f) => f.id === post.fileId);
+      if (fIndex !== -1) {
+        const file = db.files[fIndex];
+        if (file.mode === 'bundle') fs.rmSync(path.join(GAME_DIR, file.filename), { recursive: true, force: true });
+        else fs.unlinkSync(path.join(file.kind === 'game' ? GAME_DIR : VIDEO_DIR, file.filename));
+        db.files.splice(fIndex, 1);
+      }
+    }
+  }
+  db.posts = db.posts.filter((p) => p.userId !== me.id);
+
+  // Yorumları sil
+  for (const p of db.posts) p.comments = (p.comments || []).filter((c) => c.userId !== me.id);
+
+  // Mesajları sil (giden + gelen)
+  const deletedMsgIds = db.messages.filter((m) => m.from === me.id || m.to === me.id).map((m) => m.id);
+  db.messages = db.messages.filter((m) => m.from !== me.id && m.to !== me.id);
+
+  // Bildirimleri ve hesabın kalan izlerini temizle
+  db.reports = db.reports.filter((r) => r.by !== me.id);
+  db.users = db.users.filter((u) => u.id !== me.id);
+  db.files = db.files.filter((f) => f.owner !== me.id);
+
+  saveDb();
+
+  // Diğer kullanıcılara silme bildirimi gönder
+  const payload = JSON.stringify({ type: 'messages_deleted', ids: deletedMsgIds });
+  for (const set of sockets.values()) for (const s of set) if (s.readyState === 1) s.send(payload);
+
+  res.json({ ok: true, silinen: { gonderi: db.posts.length, mesaj: deletedMsgIds.length } });
+});
+
 app.get('/api/rules', (req, res) => {
   res.json({
     rules: [
@@ -1122,6 +1222,41 @@ function broadcast(obj) {
 app.get('/api/chat', auth, (req, res) => {
   const msgs = db.messages.filter((m) => !m.to && !m.hidden).slice(-100).map(shapeMessage);
   res.json({ messages: msgs });
+});
+
+// --------------------------------------------------- Mesaj Silme (KVKK m.11/6)
+// Kendi mesajını silebilir (genel sohbet veya özel mesaj)
+function deleteMessage(msgId, user) {
+  const i = db.messages.findIndex((m) => m.id === msgId);
+  if (i === -1) return { ok: false, status: 404, error: 'Mesaj bulunamadı' };
+  const msg = db.messages[i];
+  if (msg.from !== user.id) return { ok: false, status: 403, error: 'Sadece kendi mesajını silebilirsin' };
+
+  db.messages.splice(i, 1);
+  saveDb();
+
+  // İlgili taraflara anlık silme bildirimi
+  const targets = new Set([user.id]);
+  if (msg.to) targets.add(msg.to);
+  const payload = JSON.stringify({ type: 'msg_deleted', id: msgId });
+  for (const uidKey of targets) {
+    for (const s of sockets.get(uidKey) || []) {
+      if (s.readyState === 1) s.send(payload);
+    }
+  }
+  // Genel sohbette herkese duyur
+  if (!msg.to) broadcast({ type: 'msg_deleted', id: msgId });
+
+  return { ok: true };
+}
+
+app.delete('/api/messages/:id', auth, (req, res) => {
+  if (!rateLimit('del:' + req.user.id, 30, 60_000)) {
+    return res.status(429).json({ error: 'Çok fazla silme işlemi' });
+  }
+  const r = deleteMessage(req.params.id, req.user);
+  if (!r.ok) return res.status(r.status).json({ error: r.error });
+  res.json({ ok: true });
 });
 
 // Hata yakalayıcı (multer dahil)

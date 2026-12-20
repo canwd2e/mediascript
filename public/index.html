@@ -22,11 +22,15 @@
     <form id="authForm">
       <input type="text" id="authUser" placeholder="Kullanıcı adı" required autocomplete="username">
       <input type="password" id="authPass" placeholder="Şifre (en az 6 karakter)" required autocomplete="current-password">
+      <label class="kvkk-check hidden" id="kvkkCheck">
+        <input type="checkbox" id="kvkkAgree">
+        <span><a href="/kvkk" target="_blank">KVKK Aydınlatma Metni</a>'ni okudum, kişisel verilerimin işlenmesini kabul ediyorum. *</span>
+      </label>
       <div id="authError" class="error hidden"></div>
       <button type="submit" class="btn primary wide" id="authSubmit">Giriş Yap</button>
     </form>
 
-    <p class="tiny muted">Kayıt olarak <button class="linkbtn" onclick="showRules()">Topluluk Kuralları</button>'nı kabul etmiş olursunuz.</p>
+    <p class="tiny muted">Kayıt olarak <button class="linkbtn" onclick="showRules()">Topluluk Kuralları</button>'nı ve <a href="/kvkk" target="_blank">KVKK Aydınlatma Metni</a>'ni kabul etmiş olursunuz.</p>
   </div>
 </div>
 
@@ -139,6 +143,10 @@
         <button class="btn primary small" id="saveBioBtn">Kaydet</button>
         <button class="btn small" id="msgBtn" onclick="messageCurrentProfile()">💬 Mesaj Gönder</button>
       </div>
+      <div class="profile-actions kvkk-actions" id="kvkkActions">
+        <button class="btn small ghost" onclick="exportMyData()" title="KVKK m.11/4 — verilerini indir">⬇ Verilerini indir</button>
+        <button class="btn small danger" onclick="deleteAccount()" title="KVKK m.11/6 — hesabını ve verilerini sil">🗑 Hesabını sil</button>
+      </div>
     </div>
     <div id="profilePosts" class="feed"></div>
   </section>
@@ -170,6 +178,7 @@
 
 <footer class="footer hidden" id="footer">
   <button class="linkbtn" onclick="showRules()">Topluluk Kuralları</button>
+  <a class="linkbtn" href="/kvkk">KVKK Aydınlatma Metni</a>
   <span class="tiny muted">© 2026 Mediascript — Yasal içerik paylaşım platformu</span>
 </footer>
 
